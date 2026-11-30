@@ -2,6 +2,7 @@
 import json
 import re
 from .branch_names import canonical_branch
+from .case_jar import is_bisleri_invoice
 from .vehicle_normalization import canonical_vehicle_number
 from .dtr_dates import parse_dtr_date
 
@@ -46,7 +47,9 @@ def recover_entry_fields(result, extractor, api_key, context, files, model, bran
     missing = [field for field in PRIORITY_FIELDS if row is None or not str(getattr(row,field,'') or '').strip()]
     if row is not None and 'saintgobain' in re.sub(r'[^a-z]', '', row.company_name.lower()) and len(row.invoice_numbers) < 2:
         missing.append('invoice_numbers')
-    if row is not None and 'Operator login: Vijay.' in context and not getattr(row, 'items', []):
+    if row is not None and not getattr(row, 'items', []) and (
+        'Operator login: Vijay.' in context or ('Operator login: Manish.' in context and is_bisleri_invoice(row))
+    ):
         missing.append('items')
     parsed_date = parse_dtr_date(row.date) if row is not None else None
     if parsed_date is None or parsed_date.year < 2026:

@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 
 from src.access_control import PRIVATE_RECORD_USERS, FULL_DELETE_USERS, SELF_DELETE_USERS, can_delete_record, can_view_record, can_view_trip_leaderboard
 from src.ai_intake_v6 import extract_intake, merge_same_trip_intake_rows, should_autofill_field
-from src.case_jar import case_jar_totals
+from src.case_jar import bisleri_invoice_candidates, bisleri_invoice_quantities, case_jar_totals, is_bisleri_invoice
 from src.invoice_recovery_v4 import PRIORITY_FIELDS, scan_context, recover_entry_fields
 from src.business_memory_v3 import build_business_memory, recall
 from src.config import ROOT
@@ -763,6 +763,27 @@ def evidence(upload, audio):
     return files
 
 
+def sync_bisleri_invoice_fields(state, prefix, invoices):
+    """Update the invoice and quantity widgets together when the evidence changes."""
+    split_key = f"{prefix}_bisleri_invoices"
+    previous = state.get(split_key, [])
+    if previous == invoices:
+        return
+    for index in range(max(len(previous), len(invoices))):
+        suffix = f"_{index + 1}" if index else ""
+        invoice, cases, jars = invoices[index] if index < len(invoices) else ("", None, None)
+        for field, value in (("invoice_number", invoice), ("cases", cases), ("jars", jars)):
+            state[f"{prefix}_{field}{suffix}"] = value
+    state[split_key] = invoices
+    state[f"{prefix}_invoice_numbers"] = [invoice for invoice, _, _ in invoices if invoice]
+    company_key = f"{prefix}_company_name"
+    bisleri_company = "Bisleri International Private Limited"
+    if invoices:
+        state[company_key] = bisleri_company
+    elif state.get(company_key) == bisleri_company:
+        state.pop(company_key)
+
+
 def autofill(files, instruction, prefix, mode="ENTRY"):
     if not files:
         return
@@ -772,11 +793,14 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
     if st.session_state.get(f"{prefix}_failed_evidence_hash") == signature:
         st.warning('Photo/file autofill did not complete. Use Retry photo/file autofill to try again.')
         return
+    if mode == "ENTRY" and current_user != "Vijay":
+        st.session_state.pop(f"{prefix}_evidence_hash", None)
+    bisleri_invoices = []
     try:
         if mode == 'ENTRY':
             instruction = scan_context(instruction, current_user, allowed_entry_branches)
         with st.spinner("Reading the evidence and filling the form…"):
-            if mode == "ENTRY" and current_user == "Vijay" and len(files) > 1:
+            if mode == "ENTRY" and len(files) > 1:
                 # Extract each invoice independently. A combined multimodal
                 # response can legally return one row yet overlook identifiers
                 # on later images, even when every image describes one trip.
@@ -789,7 +813,7 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
                 extracted_rows = [result.rows[0] for result in individual_results if result.rows]
                 result = individual_results[0]
                 merged = merge_same_trip_intake_rows(extracted_rows)
-                if merged:
+                if merged and current_user == "Vijay":
                     known_invoice_values = [
                         row.get("invoice_number") or unpack(row.get("dtr_data")).get("Invoice No.")
                         for row in normalization_rows
@@ -807,13 +831,24 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
                     else:
                         merged.invoice_numbers = reconciled
                         merged.invoice_number = reconciled[0] if reconciled else ""
-                result.rows = [merged] if merged else []
+                elif merged:
+                    bisleri_invoices = bisleri_invoice_quantities(extracted_rows, merged.invoice_numbers)
+                if current_user == "Vijay" or bisleri_invoices:
+                    result.rows = [merged] if merged else []
+                else:
+                    result, _ = extract_intake(secret("GEMINI_API_KEY"), mode, instruction, files, secret("GEMINI_MODEL"))
             else:
                 result, _ = extract_intake(secret("GEMINI_API_KEY"), mode, instruction, files, secret("GEMINI_MODEL"))
             if mode == 'ENTRY':
                 result = recover_entry_fields(result, extract_intake, secret('GEMINI_API_KEY'), instruction,
                     files, secret('GEMINI_MODEL'), allowed_entry_branches,
                     [row.get('vehicle_number') for row in normalization_rows])
+            if mode == "ENTRY" and current_user == "Manish" and result.rows and not bisleri_invoices:
+                row = result.rows[0]
+                if is_bisleri_invoice(row):
+                    candidates = bisleri_invoice_candidates(row)
+                    invoice = candidates[0] if len(candidates) == 1 else row.invoice_number
+                    bisleri_invoices = [(invoice, *case_jar_totals(row.items))]
             if mode == "ENTRY" and current_user in {"Vijay", "Ajit"} and result.rows:
                 row = result.rows[0]
                 row.cases, row.jars = case_jar_totals(row.items)
@@ -833,6 +868,8 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
                         "not inserted. Please enter any missing invoice number manually."
                     )
         if not result.rows:
+            if st.session_state.get(f"{prefix}_bisleri_invoices"):
+                sync_bisleri_invoice_fields(st.session_state, prefix, [])
             st.session_state[f"{prefix}_failed_evidence_hash"] = signature
             st.warning("No clear trip details were found. Complete the form manually.")
             return
@@ -843,6 +880,8 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
             apply_evidence_date(st.session_state, prefix, result.rows[0].date)
             if st.session_state.get(f'{prefix}_date') is None:
                 st.warning('The expense date could not be read reliably. Select the date from the receipt before saving.')
+        if mode == "ENTRY" and (bisleri_invoices or st.session_state.get(f"{prefix}_bisleri_invoices")):
+            sync_bisleri_invoice_fields(st.session_state, prefix, bisleri_invoices)
         expense_keys = {
             "route_expense": "category_0", "bill_discounting": "category_1", "salary": "category_2",
             "driver_salary": "category_3", "rent": "category_4", "office_general_expenses": "category_5",
@@ -852,6 +891,8 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
         }
         for field, value in result.rows[0].model_dump().items():
             if field in ("invoice_numbers", "items"):
+                continue
+            if bisleri_invoices and field in ("invoice_number", "cases", "jars"):
                 continue
             if value not in (None, "") and should_autofill_field(mode, field):
                 state_field = expense_keys.get(field, field) if mode == "EXPENSE" else field
@@ -902,6 +943,8 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
         st.session_state[f"{prefix}_evidence_hash"] = signature
         st.session_state.pop(f"{prefix}_failed_evidence_hash", None)
     except Exception as exc:
+        if st.session_state.get(f"{prefix}_bisleri_invoices"):
+            sync_bisleri_invoice_fields(st.session_state, prefix, [])
         st.session_state[f"{prefix}_failed_evidence_hash"] = signature
         st.error(f"Could not auto-fill the form: {exc}")
 
@@ -985,8 +1028,10 @@ def trip_payload(v, files, invoice_filename=None):
         dtr['_custom_company_name'] = True
     if current_user == "Ashok":
         dtr["_beneficiary_profile_version"] = 2
-    if current_user in {'Vijay', 'Ajit'}:
+    if current_user in {'Vijay', 'Ajit'} or 'cases' in v:
         dtr.update({'Case':v.get('cases'), 'Jar':v.get('jars')})
+    for index, (invoice, cases, jars) in enumerate(v.get("bisleri_invoice_details", []), 1):
+        dtr.update({f"Invoice No. {index}": invoice, f"Case {index}": cases, f"Jar {index}": jars})
     if 'cardholders_name' in v:
         dtr['Cardholders Name'] = clean_text(v.get('cardholders_name'))
     rtgs = {"BNF_NAME": v["beneficiary_name"], "BENE_ACC_NO": v["beneficiary_account_number"], "BENE_IFSC": v["beneficiary_ifsc_code"], "AMOUNT": v["rtgs_advance"], "REMARK": remarks, "Origin Area": v["branch"]}
@@ -1214,20 +1259,34 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
             v["lr_number"] = c1.text_input("LR number", key=lr_key, placeholder="e.g., LR-12234")
         invoice_keys = []
         saint_gobain = 'saintgobain' in re.sub(r'[^a-z]', '', clean_text(v.get('company_name')).lower())
-        if current_user == "Vijay" or saint_gobain:
+        bisleri_count = 0
+        if current_user != "Vijay" and "bisleri" in v["company_name"].casefold():
+            bisleri_count = len(st.session_state.get(f"{prefix}_bisleri_invoices", []))
+        bisleri_slots = bisleri_count if bisleri_count > 1 else 0
+        if current_user == "Vijay" or saint_gobain or bisleri_slots:
             extracted_invoices = normalized_invoice_numbers(st.session_state.get(f"{prefix}_invoice_numbers", []))
-            invoice_slots = max(2 if saint_gobain else 1, int(st.session_state.get(f"{prefix}_invoice_slots", 1)), len(extracted_invoices))
+            invoice_slots = bisleri_slots or max(
+                2 if saint_gobain else 1, len(extracted_invoices),
+                int(st.session_state.get(f"{prefix}_invoice_slots", 1)),
+            )
             invoice_values = []
             for index in range(invoice_slots):
                 key = f"{prefix}_invoice_number" if index == 0 else f"{prefix}_invoice_number_{index + 1}"
                 invoice_keys.append(key)
-                if index < len(extracted_invoices) and not clean_text(st.session_state.get(key)):
+                if not bisleri_slots and index < len(extracted_invoices) and not clean_text(st.session_state.get(key)):
                     st.session_state[key] = extracted_invoices[index]
+                if saint_gobain or bisleri_slots:
+                    label = f"Invoice No. {index + 1}" + (" *" if saint_gobain and index == 0 else "")
+                else:
+                    label = "Invoice number *" if index == 0 else f"Invoice number {index + 1}"
                 invoice_values.append(c2.text_input(
-                    ("Invoice No. 1 *" if index == 0 else f"Invoice No. {index + 1}") if saint_gobain else ("Invoice number *" if index == 0 else f"Invoice number {index + 1}"),
-                    key=key, placeholder="e.g., 9102085603" if saint_gobain else "e.g., MUMCIN270034867",
+                    label, key=key, placeholder="e.g., 9102085603" if saint_gobain else "e.g., MUMCIN270034867",
                 ))
             v["invoice_number"] = combined_invoice_number(invoice_values)
+            if bisleri_slots:
+                v["incomplete_bisleri_invoices"] = len(normalized_invoice_numbers(invoice_values)) != bisleri_slots or len({
+                    clean_text(value).upper() for value in invoice_values
+                }) != bisleri_slots
         else:
             invoice_keys.append(f"{prefix}_invoice_number")
             v["invoice_number"] = c2.text_input("Invoice number *", key=invoice_keys[0], placeholder="e.g., INV-10595976")
@@ -1288,12 +1347,7 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
         )
         own_workflow = simplified or is_own_vehicle(v["ownership_type"])
         v["simplified"] = own_workflow
-        if current_user in {'Vijay', 'Ajit'}:
-            case_col, jar_col = st.columns(2)
-            v['driver_name'] = clean_text(st.session_state.get(f'{prefix}_driver_name'))
-            v['cases'] = case_col.number_input('Case', min_value=0.0, value=None, key=f'{prefix}_cases', placeholder='')
-            v['jars'] = jar_col.number_input('Jar', min_value=0.0, value=None, key=f'{prefix}_jars', placeholder='')
-        elif current_user == 'Manish':
+        if current_user == 'Manish':
             driver_names = sorted({clean_text(unpack(row.get('dtr_data')).get('Driver Name'))
                                    for row in normalization_rows} - {''}, key=str.casefold)
             driver_key = f'{prefix}_driver_name'
@@ -1305,6 +1359,22 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
                 accept_new_options=True, placeholder='Select or type a driver name')
         else:
             v['driver_name'] = clean_text(st.session_state.get(f'{prefix}_driver_name'))
+        if bisleri_slots:
+            case_col, jar_col = st.columns(2)
+            details = []
+            for index, invoice in enumerate(invoice_values, 1):
+                suffix = f"_{index}" if index > 1 else ""
+                cases = case_col.number_input(f"Case {index}", min_value=0.0, value=None, key=f"{prefix}_cases{suffix}")
+                jars = jar_col.number_input(f"Jar {index}", min_value=0.0, value=None, key=f"{prefix}_jars{suffix}")
+                details.append((clean_text(invoice), cases, jars))
+            v["bisleri_invoice_details"] = details
+            for field, quantity_index in (("cases", 1), ("jars", 2)):
+                quantities = [detail[quantity_index] for detail in details if detail[quantity_index] is not None]
+                v[field] = sum(quantities) if quantities else None
+        elif current_user in {'Vijay', 'Ajit'} or bisleri_count == 1:
+            case_col, jar_col = st.columns(2)
+            v['cases'] = case_col.number_input('Case', min_value=0.0, value=None, key=f'{prefix}_cases', placeholder='')
+            v['jars'] = jar_col.number_input('Jar', min_value=0.0, value=None, key=f'{prefix}_jars', placeholder='')
         placer_key = f"{prefix}_vehicle_placed_by"
         st.session_state[placer_key] = canonical_vehicle_placer(st.session_state.get(placer_key, ""))
         if st.session_state[placer_key] not in ('', *CANONICAL_VEHICLE_PLACERS):
@@ -2098,10 +2168,13 @@ def render_new_entry():
                 key=f"{entry_prefix}_invoice_evidence", help="All files are used for autofill; only this invoice file is displayed in Records.",
             )
         if current_user == "Vijay":
-            st.session_state[f"{entry_prefix}_invoice_slots"] = max(1, len(upload or []))
+            st.session_state[f"{entry_prefix}_invoice_slots"] = max(1, len(upload))
         files = evidence(upload, None)
         if upload:
-            autofill(evidence(upload, None), "", entry_prefix)
+            autofill(files, "", entry_prefix)
+        elif current_user != "Vijay":
+            sync_bisleri_invoice_fields(st.session_state, entry_prefix, [])
+            st.session_state.pop(f"{entry_prefix}_evidence_hash", None)
         with st.container(border=current_user not in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"}):
             layout_targets = {}
             values = trip_form(entry_prefix, business_memory, allowed_entry_branches, simplified=current_user == "Manish", layout_targets=layout_targets)
@@ -2111,7 +2184,10 @@ def render_new_entry():
                 st.error('Choose a date in 2026 or later before saving.')
             empty_vehicle = values['company_name'] == 'Empty Vehicle'
             missing_invoice = not empty_vehicle and not clean_text(values.get('invoice_number'))
-            if missing_invoice:
+            if values.get("incomplete_bisleri_invoices"):
+                st.caption("Enter a distinct invoice number for each Bisleri invoice.")
+                missing_invoice = True
+            elif missing_invoice:
                 st.caption('Invoice number is required before saving a trip.')
             if empty_vehicle:
                 save_disabled = (not values['vehicle_number'] or not values['from_location']

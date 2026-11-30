@@ -25,7 +25,7 @@ st.write('APPLIED: ' + filters['record_type'])
     assert app.session_state['applied_records_filters_Sid']['start'] == dt.date(2026,10,1)
 
 
-def trip_app(user, rows=None):
+def trip_app(user, rows=None, initial_state=None):
     tree = ast.parse(Path('app.py').read_text())
     imports = [n for n in tree.body if isinstance(n,(ast.Import,ast.ImportFrom))]
     definitions = [n for n in tree.body if isinstance(n,ast.FunctionDef) and not n.decorator_list]
@@ -47,8 +47,13 @@ values = trip_form('test', {}, BRANCHES, simplified=current_user == 'Manish')
 st.session_state['test_returned_values'] = values
 if values['company_name'] == 'Empty Vehicle' and values['from_location'] and values['to_location'] and values['vehicle_number']:
     st.session_state['test_payload'] = trip_payload(values, [])
+if 'cases' in values and values['invoice_number'] and not values.get('incomplete_bisleri_invoices'):
+    st.session_state['test_payload'] = trip_payload(values, [])
 '''
-    return AppTest.from_string(source).run()
+    app = AppTest.from_string(source)
+    for key, value in (initial_state or {}).items():
+        app.session_state[key] = value
+    return app.run()
 
 
 def test_entry_preserves_original_controls_without_extra_buttons():

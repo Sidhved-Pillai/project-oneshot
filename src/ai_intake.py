@@ -314,15 +314,19 @@ missing values and explain unclear readings in review_notes.
   Repeated table rows for one invoice are not extra invoices. Do not use Shipment No as an invoice.
   For example invoice numbers 9102085603 and 9102085604 belong to one trip and one shared LR.
 - Extract the explicitly printed Driver Name into driver_name. Do not substitute a transporter or buyer.
-- For Vijay/Bisleri invoices, extract EVERY product line separately into items, with the full printed
+- For Bisleri invoices, extract EVERY product line separately into items, with the full printed
   description and printed Qty in qty. Never include a TOTAL row as an item. Use Qty, not Free Qty,
   MRP, pack size, rate, weight or taxable amount. Do not total or classify products yourself:
   cases and jars must be null; the application calculates them from the product rows.
 - Read each printed Invoice No character-by-character from the label at the top of its own invoice. Recheck
   every digit, especially visually similar 5/6, 3/8 and 0/8 digits. Do not derive an invoice number from IRN,
   Ack No, customer code, dates, amounts, QR content, or an adjacent uploaded invoice.
-- For Vijay/Bisleri evidence, a valid invoice number has the exact form MUMCIN followed by nine digits. A date
-  such as 27-04-2026 is never an invoice number; leave invoice_number blank if the labelled value is unreadable.
+- Bisleri Mumbai invoice numbers use MUMCIN followed by nine digits. For other Bisleri invoices, copy
+  the number exactly as printed. A date such as 27-04-2026 is never an invoice number. Leave the field
+  blank if the labelled value is unreadable. Use the original printed Invoice No in the tax invoice header
+  above Invoice Date, not an Invoice No written in a receiving stamp. Read Qty from the printed product line
+  even when a receiving stamp crosses the table. Do not use a purchase order in Reference No or Customer
+  Reference as an LR number when the Consignment No./LR field is blank.
 - For origin and destination, return the shortest identifiable locality or city name rather than copying a
   street address. Customer codes and full delivery addresses may be used to identify that locality.
 - Separately extract the destination's printed Customer Code into delivery_customer_code and the complete

@@ -10,7 +10,7 @@ from src.dtr_dates import parse_dtr_date
 def functions(extract):
     tree = ast.parse(Path('app.py').read_text())
     selected = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in
-                {'evidence', 'autofill', 'retry_evidence', 'file_values', 'capture_photo'}]
+                {'evidence', 'autofill', 'retry_evidence', 'file_values', 'capture_photo', 'sync_bisleri_invoice_fields'}]
     state = {}
     st = SimpleNamespace(session_state=state, spinner=lambda *a: nullcontext(),
                          error=lambda *a: None, warning=lambda *a: None, success=lambda *a: None)
