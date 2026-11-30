@@ -56,6 +56,9 @@ def project_vijay_records(records):
             projected.append(row)
             continue
         dtr = _data(row.get("dtr_data"))
+        if dtr.get("_vijay_workbook"):
+            projected.append(row)
+            continue
         finance = vijay_finance_summary(
             row.get("revenue"), row.get("upi"), row.get("diesel_advance"),
             row.get("cash_advance"), row.get("rtgs_advance"),

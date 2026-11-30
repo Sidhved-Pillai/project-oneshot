@@ -82,6 +82,7 @@ from src.member_sessions import signing_key, issue_member_session, restore_membe
 from src.branch_names import canonical_branch as normalized_branch_name
 from src.batched_records_v11 import render_filters, filter_identifiers
 from src.operational_dates_v2 import OPERATIONS_START
+from src.vijay_workbook_ui import render_workbook
 from src.vijay_finance import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers
 from src.records_filter_url import encode_filters
 from src.records_refresh import replace_saved_record
@@ -98,7 +99,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 hide_manage_app()
-STORE_INTERFACE_VERSION = 40
+STORE_INTERFACE_VERSION = 41
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
 NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]
@@ -205,7 +206,14 @@ def cached_report_dtr_frame(ordered_trips, known_companies, known_locations):
         )
         data["Toll Expense"] = data.get("Toll Expense", "")
         data["Repairs & Maintenance"] = data.get("Repairs & Maintenance", "")
-        data["Remark"] = trip_auto_remark(
+        if row.get("report_scope") == "Expense":
+            categories = " · ".join(f"{name} ₹{number(value):,.2f}" for name, value in data.get("categories", {}).items() if value)
+            data["Compnay Name"] = data["Compnay Name"] or "Direct Expense"
+            data["Benificiary Name"] = row.get("beneficiary_name", "")
+            data["Remark"] = " · ".join(filter(None, ("Direct Expense", categories, row.get("notes"))))
+            records.append({column: data.get(column, "") for column in DTR_REVIEW_COLUMNS} | {"Sr No.": i})
+            continue
+        data["Remark"] = (row.get("notes") if data.get("_vijay_workbook") else "") or trip_auto_remark(
             data.get("Vehicle No.") or row.get("vehicle_number"), data["From"], data["To"],
             data["Vehicle Type"], data.get("Date") or row.get("trip_date"),
         )
@@ -1029,6 +1037,32 @@ def expense_payload(v, files):
     }
 
 
+def is_vijay_workbook_record(row):
+    return row.get("created_by") == "Vijay" and bool(unpack(row.get("dtr_data")).get("_vijay_workbook"))
+
+
+def vijay_workbook_payload(values):
+    is_expense = values["is_expense"]
+    values = {**values, "branch": canonical_branch(values["branch"])}
+    payload = expense_payload(values, []) if is_expense else trip_payload(values, [])
+    payload.update(created_by="Vijay", payment=values["payment"])
+    dtr = payload["dtr_data"]
+    dtr["_vijay_workbook"] = True
+    if is_expense:
+        dtr.update({"Diesel Qty": values["diesel_quantity"], "Diesel Rate": values["diesel_rate"]})
+        payload["diesel_quantity"] = values["diesel_quantity"] or None
+        payload["company_name"] = values["company_name"]
+    else:
+        payload["report_scope"] = "DTR"
+        dtr["LR No."] = values["lr_number"] or values["invoice_number"]
+        payload["amount"] += values["repairs_maintenance"]
+        payload["balance_amount"] -= values["repairs_maintenance"]
+        dtr["Balance Amt."] = payload["balance_amount"]
+        if values["remarks"]:
+            payload["notes"] = dtr["Remark"] = values["remarks"]
+    return payload
+
+
 def page_intro(kicker, title, description, icon):
     eyebrow = f'<div class="eyebrow">{kicker}</div>' if kicker else ""
     st.markdown(
@@ -1625,12 +1659,13 @@ def view_record(row):
         and clean_text(row.get("created_by")) == current_user
         and not clean_text(row.get("branch"))
     )
-    if record_branch_scope and canonical_branch(row.get("branch")).casefold() != canonical_branch(record_branch_scope).casefold() and not legacy_own_expense:
+    if record_branch_scope and canonical_branch(row.get("branch")).casefold() != canonical_branch(record_branch_scope).casefold() and not (legacy_own_expense or (current_user == "Vijay" and is_vijay_workbook_record(row))):
         st.error("You are not authorized to view this record.")
         return
     request_number = row["request_number"]
     raw, is_expense = unpack(row.get("dtr_data")), row.get("report_scope") == "Expense"
     is_manish_expense = clean_text(row.get("created_by")) == "Manish" and is_expense
+    is_imported = is_vijay_workbook_record(row)
     is_vijay_record = clean_text(row.get("created_by")) == "Vijay" and not is_expense
     is_own_record = is_own_vehicle(row.get("ownership_type")) and not is_expense
     rtgs_raw = unpack(row.get("rtgs_data"))
@@ -1676,8 +1711,9 @@ def view_record(row):
             "Toll Expense": number(raw.get("Toll Expense")),
             "Profit / Loss": number(row.get("balance_amount")),
         })
-        if not is_vijay_record:
-            display.pop("Billtee", None)
+        if not is_vijay_record or is_imported:
+            if not is_vijay_record:
+                display.pop("Billtee", None)
             display.update({
                 "Repairs & Maintenance": number(raw.get("Repairs & Maintenance")),
                 "Reason": raw.get("Repair Reason", ""),
@@ -1696,7 +1732,7 @@ def view_record(row):
         companies=company_choices(normalization_rows, CUSTOM_COMPANIES), drivers=KNOWN_DRIVERS,
         review_company=is_unresolved_saint_gobain(row))
     replace_evidence_key = f"replace_record_evidence_{request_number}"
-    repair_reason_missing = is_own_record and number(edited_item.get("Repairs & Maintenance")) > 0 and not clean_text(edited_item.get("Reason"))
+    repair_reason_missing = is_own_record and number(edited_item.get("Repairs & Maintenance")) > 0 and not is_imported and not clean_text(edited_item.get("Reason"))
     if repair_reason_missing:
         st.caption("Reason is required before repair and maintenance changes can be saved.")
     edited_trip_date = parse_dtr_date(edited_item.get('Date'))
@@ -1767,7 +1803,7 @@ def view_record(row):
             if is_vijay_record:
                 finance = vijay_finance_summary(
                     item["Revenue"], item["UPI"], item["Diesel"], item["Cash"], item["RTGS"],
-                    toll_expense, billtee,
+                    toll_expense + (repairs_maintenance if is_imported else 0), billtee,
                 )
                 total, total_advance, balance = (
                     finance["total_expense"], finance["total_advance"], finance["profit_loss"],
@@ -1788,6 +1824,8 @@ def view_record(row):
             normalized_capacity = canonical_vehicle_capacity(item["Vehicle Capacity"])
             normalized_vehicle = canonical_vehicle_number(item["Vehicle"])
             normalized_remark = trip_auto_remark(normalized_vehicle, normalized_from, normalized_to, normalized_capacity, update_values["trip_date"])
+            if is_imported and row.get("notes"):
+                normalized_remark = row["notes"]
             update_values["notes"] = normalized_remark
             updated_dtr = {
                 **raw, "Branch": item["Branch"], "Compnay Name": normalized_company, "Date": update_values["trip_date"],
@@ -2097,7 +2135,10 @@ def render_new_entry():
 
 if new_tab is not None:
     with new_tab:
-        render_new_entry()
+        if current_user == "Vijay" and str(secret("VIJAY_LEGACY_ENTRY_FORM") or "").lower() not in {"1", "true", "yes"}:
+            render_workbook(store, current_user, vijay_workbook_payload)
+        else:
+            render_new_entry()
 
 @st.fragment
 def render_direct_expenses():
@@ -2350,13 +2391,15 @@ def render_records():
             rows = [
                 row for row in rows
                 if canonical_branch(row.get("branch")).casefold() == canonical_branch(record_branch_scope).casefold()
+                or (current_user == "Vijay" and is_vijay_workbook_record(row))
                 or (
                     row.get("report_scope") == "Expense"
                     and clean_text(row.get("created_by")) == current_user
                     and not clean_text(row.get("branch"))
                 )
             ]
-            st.caption(f"Your account can access {record_branch_scope} records only.")
+            if current_user != "Vijay":
+                st.caption(f"Your account can access {record_branch_scope} records only.")
         if current_user in PRIVATE_RECORD_USERS:
             rows = [row for row in rows if can_view_record(current_user, row)]
             st.caption(f"Your account can access records created by {current_user} only.")
@@ -2609,6 +2652,9 @@ if current_user in PENDING_PAYMENT_USERS:
 
 @st.fragment
 def render_generate_reports():
+    def workbook_record(row):
+        return row.get("created_by") == "Vijay" and bool(unpack(row.get("dtr_data")).get("_vijay_workbook"))
+
     if not can_generate_reports:
         st.warning("Generate Reports is not available for your account.")
         return
@@ -2674,12 +2720,18 @@ def render_generate_reports():
             st.caption(f"{len(trips)} trip record(s) and {len(expenses)} direct expense record(s) selected.")
         with st.container(key='report_results'):
             if report_type == "DTR":
-                ordered_trips = list(reversed(filter_report_rows(trips, filters)))
+                imported_expenses = [
+                    row for row in selected_rows
+                    if row.get("report_scope") == "Expense" and workbook_record(row)
+                ]
+                dtr_rows = trips + imported_expenses
+                dtr_rows.sort(key=lambda row: (as_date(row.get("trip_date")), row.get("id") or 0), reverse=True)
+                ordered_trips = list(reversed(filter_report_rows(dtr_rows, filters)))
                 frame = cached_report_dtr_frame(ordered_trips, KNOWN_COMPANIES, KNOWN_LOCATIONS)
                 title_col, search_col, download_col = st.columns([2.5,2.8,1.4],vertical_alignment="center")
                 with title_col:
                     st.subheader("DTR Report")
-                    st.caption(f"{len(frame)} trip record(s) found")
+                    st.caption(f"{len(frame)} record(s) found")
                 with search_col:
                     search = st.text_input("Search DTR",placeholder="Search by Invoice No., Vehicle No., Route, Customer…",label_visibility="collapsed",key="report_dtr_search_v4",icon=":material/search:")
                 display_frame = frame.rename(columns={"Compnay Name": "Company Name"})
@@ -2743,17 +2795,21 @@ def render_generate_reports():
                 if st.session_state.pop('_report_refresh_metadata', False) or '_report_payment_metadata' not in st.session_state:
                     st.session_state['_report_payment_metadata'] = (store.list_balance_reconciliations(), store.list_billtee_payments())
                 reconciliations, billtee_requests = st.session_state['_report_payment_metadata']
+                rtgs_trips = [
+                    row for row in balance_report_rows
+                    if row.get("report_scope") != "Expense" and not workbook_record(row)
+                ]
                 balance_candidates = balance_rtgs_rows(
-                    [row for row in balance_report_rows if row.get("report_scope") != "Expense"]
+                    rtgs_trips
                     + [reconciliation_row(r) for r in reconciliations],
                     balance_requests,
                 )
                 upi_candidates = upi_rtgs_rows(
-                    [row for row in balance_report_rows if row.get('report_scope') != 'Expense'], upi_requests)
+                    rtgs_trips, upi_requests)
                 billtee_candidates = billtee_rtgs_rows(
-                    [row for row in balance_report_rows if row.get('report_scope') != 'Expense'], billtee_requests)
+                    rtgs_trips, billtee_requests)
                 rtgs_candidates = balance_candidates + ([] if show_only_balance_payable else billtee_candidates + upi_candidates + list(reversed([
-                    item for item in trips if number(item.get("rtgs_advance")) > 0
+                    item for item in trips if not workbook_record(item) and number(item.get("rtgs_advance")) > 0
                 ])))
                 rtgs_candidates = filter_report_rows([row for row in rtgs_candidates if start <= as_date(row.get('trip_date')) <= end], filters)
                 rtgs_candidates.sort(key=lambda row: 1 if row.get('rtgs_later') else 0 if row.get('rtgs_done') else 2)

@@ -151,6 +151,13 @@ intake_batches = Table(
     Column("updated_at", DateTime, nullable=False, server_default=func.now()),
 )
 
+workbook_drafts = Table(
+    "workbook_drafts", metadata,
+    Column("owner", String(120), primary_key=True),
+    Column("version", String(40), nullable=False),
+    Column("payload", Text, nullable=False),
+)
+
 request_attachments = Table(
     "request_attachments", metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
@@ -295,16 +302,61 @@ class RequestStore(SettlementStore):
         return number
 
     def create_many(self, values_list):
-        numbers = []
         with self.engine.begin() as conn:
-            for values in values_list:
-                result = conn.execute(insert(requests).values(**self._clean_values(values)))
-                row_id = result.inserted_primary_key[0]
-                number = f"REQ-{values['trip_date']:%Y%m}-{row_id:06d}"
-                conn.execute(update(requests).where(requests.c.id == row_id).values(request_number=number))
-                self._insert_revision(conn, number, dict(conn.execute(select(*REQUEST_METADATA_COLUMNS).where(requests.c.id == row_id)).mappings().one()), "initial", values.get("created_by", ""))
-                numbers.append(number)
+            return self._create_many(conn, values_list)
+
+    def _create_many(self, conn, values_list):
+        numbers = []
+        for values in values_list:
+            result = conn.execute(insert(requests).values(**self._clean_values(values)))
+            row_id = result.inserted_primary_key[0]
+            number = f"REQ-{values['trip_date']:%Y%m}-{row_id:06d}"
+            conn.execute(update(requests).where(requests.c.id == row_id).values(request_number=number))
+            self._insert_revision(conn, number, dict(conn.execute(select(*REQUEST_METADATA_COLUMNS).where(requests.c.id == row_id)).mappings().one()), "initial", values.get("created_by", ""))
+            numbers.append(number)
         return numbers
+
+    def load_workbook_draft(self, owner):
+        with self.engine.connect() as conn:
+            row = conn.execute(select(workbook_drafts).where(workbook_drafts.c.owner == owner)).mappings().first()
+        return (row["version"], json.loads(row["payload"])) if row else (None, None)
+
+    def save_workbook_draft(self, owner, expected, draft, records=None):
+        """Replace a draft, optionally publishing records in the same transaction."""
+        from sqlalchemy.exc import IntegrityError
+
+        version = uuid.uuid4().hex
+        condition = (workbook_drafts.c.owner == owner) & (workbook_drafts.c.version == expected)
+        try:
+            with self.engine.begin() as conn:
+                if expected is None:
+                    conn.execute(insert(workbook_drafts).values(
+                        owner=owner, version=version, payload=json.dumps(draft),
+                    ))
+                elif draft is None:
+                    result = conn.execute(delete(workbook_drafts).where(condition))
+                    if result.rowcount != 1:
+                        raise ValueError("The workbook changed in another session. Reload the page to continue.")
+                else:
+                    result = conn.execute(update(workbook_drafts).where(condition).values(
+                        version=version, payload=json.dumps(draft),
+                    ))
+                    if result.rowcount != 1:
+                        raise ValueError("The workbook changed in another session. Reload the page to continue.")
+                if records is not None:
+                    from .vijay_workbook import check_duplicate_trips
+
+                    existing = conn.execute(select(requests.c.invoice_number, requests.c.dtr_data).where(
+                        requests.c.created_by == owner, requests.c.report_scope != "Expense",
+                        requests.c.is_archived.is_(False), requests.c.status != "Cancelled",
+                    )).mappings()
+                    check_duplicate_trips(records, existing)
+                    self._create_many(conn, records)
+        except IntegrityError:
+            if expected is None:
+                raise ValueError("A workbook was opened in another session. Reload the page to continue.") from None
+            raise
+        return version if draft is not None else None
 
     def sync_batch_records(self, batch_id, report_scope, values_list, edited_by="", change_source="manual"):
         """Atomically update/add rows; removed editor rows are retained as Cancelled."""
