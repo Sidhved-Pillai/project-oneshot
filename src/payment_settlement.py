@@ -104,7 +104,7 @@ class SettlementStore:
         viewed,confirmed=settlement_view(profile_view(trips,closings),queues,records)
         return {r['request_number']:r for r in viewed},queues,confirmed
 
-    def save_matched_payment(self,user,value,date,allocations,token,reference='',queue_only=None):
+    def save_matched_payment(self,user,value,date,allocations,token,reference='',queue_only=None,*,clear_outstanding=False):
         self._settlement_access(user)
         from .request_store import activity_logs
         value=money(value)
@@ -122,31 +122,37 @@ class SettlementStore:
             if existing:
                 if money(existing['amount'])!=value or obj(existing['snapshot']).get('requested_allocations')!={n:str(v) for n,v in allocation.items()}:
                     raise ValueError('This payment was already saved with different details. Reopen Match Payment.')
-                return False
+                return dict(existing) if clear_outstanding else False
             if set(rows)!=set(allocation): raise ValueError('A selected trip is unavailable. Refresh and review.')
             from .pending_payments import payment_groups
             if len(payment_groups(list(rows.values()),'balance',{},{}))!=1: raise ValueError('Select trips from one transporter only.')
+            queues_by_trip={}
+            for q in sorted(queues,key=lambda q:(str(q['created_at']),q['request_number'])):
+                if queue_only and q['request_number'] not in queue_only: continue
+                source=obj(q['rtgs_data']).get('_source_request_number',q['request_number'])
+                if source in allocation:
+                    queues_by_trip.setdefault(source,[]).append(q)
             saved=[]
             for n,amt in allocation.items():
+                if clear_outstanding and amt!=rows[n]['_outstanding']:
+                    raise ValueError('The outstanding balance changed. Reopen the ledger and review.')
                 if amt>rows[n]['_outstanding']: raise ValueError('An allocation exceeds the current outstanding balance. Refresh and review.')
                 if date<rows[n]['trip_date']: raise ValueError('Payment date cannot precede the selected trip date.')
                 linked={}; remaining=amt
-                for q in sorted(queues,key=lambda q:(str(q['created_at']),q['request_number'])):
-                    if queue_only and q['request_number'] not in queue_only: continue
-                    source=obj(q['rtgs_data']).get('_source_request_number',q['request_number'])
-                    if source!=n: continue
+                for q in queues_by_trip.get(n,()):
                     take=min(remaining,max(Decimal(0),money(q['amount'])-confirmed.get(q['request_number'],Decimal(0))))
                     if take:
                         linked[q['request_number']]=str(take); remaining-=take
                 if queue_only and remaining: raise ValueError('Batch payment changed. Reopen Payment History.')
                 saved.append({'record':n,'amount':str(amt),'queues':linked,'trip_date':str(rows[n]['trip_date']),
                               'transporter':rows[n].get('_pending_transporter_name') or rows[n].get('transporter_name')})
-            c.execute(insert(payment_records).values(id=token,user_name=user,payment_date=date,amount=value,
+            record=dict(id=token,user_name=user,payment_date=date,amount=value,
                 created_at=dt.datetime.now(ZoneInfo('Asia/Kolkata')).replace(tzinfo=None),
-                snapshot=json.dumps({'reference':reference,'allocations':saved,'requested_allocations':{n:str(v) for n,v in allocation.items()}},default=str)))
+                snapshot=json.dumps({'reference':reference,'allocations':saved,'requested_allocations':{n:str(v) for n,v in allocation.items()}},default=str))
+            c.execute(insert(payment_records).values(**record))
             c.execute(insert(activity_logs).values(user_name=user,action='Matched balance payment',request_number=token,
                 details=json.dumps({'payment_date':str(date),'amount':str(value),'allocations':saved,'reference':reference})))
-        return True
+        return record if clear_outstanding else True
 
     def reverse_matched_payment(self,user,payment_id,token,reason):
         """Correct a mistaken ledger payment with a reversible, audited entry."""

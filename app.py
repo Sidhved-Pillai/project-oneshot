@@ -1991,7 +1991,7 @@ elif current_user in PENDING_PAYMENT_USERS:
 else:
     tab_names = ["New Entry", "Direct Expenses", "Records", "Generate Reports", "Logs"]
     new_tab, expense_tab, records_tab, reports_tab, logs_tab = st.tabs(tab_names, default=remembered_tab(tab_names))
-components.html(tab_persistence_script(), height=0, scrolling=False)
+components.html(tab_persistence_script(current_user), height=0, scrolling=False)
 
 def finish_trip_save(payload, generation):
     empty_vehicle = payload.get('company_name') == 'Empty Vehicle'

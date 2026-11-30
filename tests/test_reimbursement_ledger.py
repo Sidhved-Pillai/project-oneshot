@@ -1,8 +1,9 @@
 import datetime as dt
 
 import pytest
+from sqlalchemy import insert, select
 
-from src.request_store import RequestStore
+from src.request_store import RequestStore, activity_logs, reimbursement_clearings
 from src.reimbursement_ledger_ui import reimbursement_groups
 
 
@@ -29,6 +30,29 @@ def test_selected_reimbursements_clear_without_changing_trip_costs(tmp_path, kin
     assert all(item['ledger_status'] == 'Cleared' and item['outstanding'] == 0 for group in groups for item in group)
     with pytest.raises(ValueError, match='already cleared'):
         store.clear_reimbursements('Sid', kind, selected)
+
+
+def test_reimbursement_batch_updates_partial_rows_and_inserts_new_rows(tmp_path):
+    store = RequestStore(f'sqlite:///{tmp_path / "ledger.db"}')
+    partial = [trip(store), trip(store)]
+    fresh = [trip(store), trip(store)]
+    with store.engine.begin() as conn:
+        conn.execute(insert(reimbursement_clearings), [
+            dict(kind='upi', request_number=number, amount=100,
+                 cleared_by='Sid', cleared_at=dt.datetime(2026, 11, 25))
+            for number in partial
+        ])
+
+    selected = {number: store.get(number)['updated_at'] for number in partial + fresh}
+    assert store.clear_reimbursements('Sid', 'upi', selected) == 4
+    assert store.reimbursement_clearings('Sid', 'upi') == dict.fromkeys(selected, 500)
+    with store.engine.connect() as conn:
+        events = dict(conn.execute(select(activity_logs.c.request_number, activity_logs.c.details)
+                                  .where(activity_logs.c.action == 'Cleared UPI reimbursement')).tuples().all())
+    assert events == {
+        **dict.fromkeys(partial, 'Cleared 400.00 of 500.00'),
+        **dict.fromkeys(fresh, 'Cleared 500.00 of 500.00'),
+    }
 
 
 def test_reimbursement_clearance_rechecks_all_rows_before_writing(tmp_path):

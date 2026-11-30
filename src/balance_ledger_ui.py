@@ -61,12 +61,12 @@ def ledger_action(store,user,action,rows,records,queues,token):
         raise ValueError('Sending trips for RTGS is temporarily unavailable.')
     if kind=='clear_selected':
         numbers=action.get('numbers')
-        if not isinstance(numbers,list) or not numbers or len(set(numbers))!=len(numbers) or not set(numbers)<=set(by_number):
+        if not isinstance(numbers,list) or not numbers or not all(isinstance(n,str) for n in numbers) or len(set(numbers))!=len(numbers) or not set(numbers)<=set(by_number):
             raise ValueError('Select valid trips from this transporter.')
         allocations={n:money(by_number[n]['_outstanding']) for n in numbers}
         allocations={n:v for n,v in allocations.items() if v>0}
         if not allocations: raise ValueError('The selected trips are already cleared.')
-        return store.save_matched_payment(user,sum(allocations.values()),today(),allocations,token,'Ledger trips cleared')
+        return store.save_matched_payment(user,sum(allocations.values()),today(),allocations,token,'Ledger trips cleared',clear_outstanding=True)
     if user in COMPACT_LEDGER_USERS and kind=='save_targets':
         submitted=action.get('targets') or {}
         if not isinstance(submitted,dict) or not submitted or not set(submitted)<=set(by_number):
@@ -119,7 +119,7 @@ def ledger_action(store,user,action,rows,records,queues,token):
     raise ValueError('Unknown ledger action.')
 
 
-@st.dialog('Update in Ledger',width='large',dismissible=True,on_dismiss='ignore')
+@st.dialog('Update in Ledger',width='large',dismissible=True,on_dismiss='rerun')
 def update_in_ledger(name,rows,queues,records,user,store,instance):
     # The component owns only draft UI state; every committed amount is rechecked by the store.
     st.markdown('''<style>
@@ -131,10 +131,11 @@ def update_in_ledger(name,rows,queues,records,user,store,instance):
     [data-testid="stDialog"]:has(.ledger-popup-marker) [data-testid="stVerticalBlock"]{gap:0!important}
     </style><span class="ledger-popup-marker"></span>''',unsafe_allow_html=True)
     history,batches=history_payload(rows,queues,records)
-    signature=hashlib.sha256(json.dumps([row_payload(r) for r in rows],sort_keys=True,default=str).encode()).hexdigest()
+    payload=[row_payload(r) for r in rows]
+    signature=hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
     response=st.session_state.get('ledger_response_'+instance)
     component=_ledger_sid if user in COMPACT_LEDGER_USERS else _ledger
-    result=component(name=name,rows=[row_payload(r) for r in rows],history=history,batches=batches,
+    result=component(name=name,rows=payload,history=history,batches=batches,
         today=str(today()),start=min((str(r['trip_date'])[:10] for r in rows),default=str(OPERATIONS_START)),
         signature=signature,response=response,key='ledger_component_'+instance,default=None)
     if not isinstance(result,dict):return
@@ -145,12 +146,18 @@ def update_in_ledger(name,rows,queues,records,user,store,instance):
         st.rerun()
     token=('COR-' if result.get('action')=='reverse' else 'RTGS-' if result.get('action') in ('send','send_amounts') else 'PAY-')+hashlib.sha256((user+instance+nonce).encode()).hexdigest()[:32]
     try:
-        ledger_action(store,user,result,rows,records,queues,token)
+        saved=ledger_action(store,user,result,rows,records,queues,token)
     except (ValueError,TypeError,ArithmeticError) as exc:
         st.session_state['ledger_response_'+instance]={'nonce':nonce,'error':str(exc)}
         st.rerun(scope='fragment')
     else:
         st.session_state['pending_payment_notice']={'clear_selected':'Selected trips cleared. Balances and statuses are updated.','save':'Payment updates saved. Trip balances and statuses are updated.','save_targets':'Confirmed payments saved. Trip balances are updated.','send':'Sent eligible trips for RTGS. Actual payment confirmation is still required.','send_amounts':'RTGS request sent. Remaining is unchanged until payment is confirmed.','reverse':'Payment corrected with an audited reversal.','confirm':'Actual bank payment confirmed.'}[result['action']]
+        if result['action']=='clear_selected':
+            if not any(record['id']==saved['id'] for record in records):
+                records.insert(0,saved)
+            rows[:],_=settlement_view(rows,queues,records)
+            st.session_state['ledger_response_'+instance]={'nonce':nonce,'cleared':True}
+            st.rerun(scope='fragment')
         st.rerun()
 
 
@@ -217,7 +224,7 @@ def render_balance_cards(user,trips,upi_requests,store,snapshot=None):
                 if st.button('Print Bill',icon=':material/print:',disabled=not matching_bills,use_container_width=True,key='ledger_print_button_'+key):view_balance_bills(matching_bills,store,user)
             with update_col,st.container(key='ledger_update_'+key):
                 if st.button('Update in Ledger',icon=':material/edit:',use_container_width=True,key='ledger_update_button_'+key):
-                    update_in_ledger(name,[i['trip'] for i in group],queues,records,user,store,uuid.uuid4().hex)
+                    update_in_ledger(name,[i['trip'] for i in group],queues,list(records),user,store,uuid.uuid4().hex)
     if pages>1:
         numbers=sorted({1,pages,*range(max(1,page-2),min(pages,page+2)+1)})
         with st.container(key='pending_pagination'):

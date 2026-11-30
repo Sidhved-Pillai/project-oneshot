@@ -634,7 +634,8 @@ class RequestStore(SettlementStore):
             raise ValueError('Select valid trips to clear.')
         with self.engine.begin() as conn:
             current = {row['request_number']: dict(row) for row in conn.execute(
-                select(*REQUEST_METADATA_COLUMNS).where(requests.c.request_number.in_(sorted(selected))).with_for_update()
+                select(*REQUEST_METADATA_COLUMNS).where(requests.c.request_number.in_(selected))
+                .order_by(requests.c.request_number).with_for_update()
             ).mappings()}
             if set(current) != set(selected):
                 raise ValueError('A selected trip is unavailable. Refresh and review.')
@@ -659,19 +660,27 @@ class RequestStore(SettlementStore):
                 updates.append((number, original, original - existing.get(number, money(0))))
             if len(owners) != 1:
                 raise ValueError('Select trips from one payer at a time.')
+            cleared_at = dt.datetime.now()
+            new_rows = []
+            existing_rows = []
+            logs = []
             for number, original, increment in updates:
                 if number in existing:
-                    conn.execute(update(reimbursement_clearings).where(
-                        reimbursement_clearings.c.kind == kind,
-                        reimbursement_clearings.c.request_number == number,
-                    ).values(amount=original, cleared_by=user, cleared_at=dt.datetime.now()))
+                    existing_rows.append({'trip_number': number, 'clearance_amount': original})
                 else:
-                    conn.execute(insert(reimbursement_clearings).values(
-                        kind=kind, request_number=number, amount=original,
-                        cleared_by=user, cleared_at=dt.datetime.now()))
-                conn.execute(insert(activity_logs).values(
-                    user_name=user, action=f'Cleared {kind.upper()} reimbursement', request_number=number,
-                    details=f'Cleared {increment} of {original}'))
+                    new_rows.append(dict(kind=kind, request_number=number, amount=original,
+                                         cleared_by=user, cleared_at=cleared_at))
+                logs.append(dict(user_name=user, action=f'Cleared {kind.upper()} reimbursement',
+                                 request_number=number, details=f'Cleared {increment} of {original}'))
+            if new_rows:
+                conn.execute(insert(reimbursement_clearings), new_rows)
+            if existing_rows:
+                conn.execute(update(reimbursement_clearings).where(
+                    reimbursement_clearings.c.kind == kind,
+                    reimbursement_clearings.c.request_number == bindparam('trip_number'),
+                ).values(amount=bindparam('clearance_amount'), cleared_by=user, cleared_at=cleared_at),
+                    existing_rows)
+            conn.execute(insert(activity_logs), logs)
         return len(updates)
 
     def send_pending_payments(self, selected, kind, user):

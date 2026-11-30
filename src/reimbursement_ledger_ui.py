@@ -49,7 +49,7 @@ def trip_payload(item):
     }
 
 
-@st.dialog('Update in Ledger', width='large', dismissible=True, on_dismiss='ignore')
+@st.dialog('Update in Ledger', width='large', dismissible=True, on_dismiss='rerun')
 def update_reimbursement_ledger(name, kind, group, user, store, instance):
     st.markdown('''<style>
     [data-testid="stDialog"]:has(.reimbursement-popup-marker) [role="dialog"]{width:98vw!important;max-width:98vw!important;height:94dvh!important;max-height:94dvh!important;overflow:hidden!important;background:linear-gradient(125deg,#fff,#f8fbff)!important;border-radius:22px!important;padding:12px!important}
@@ -77,21 +77,27 @@ def update_reimbursement_ledger(name, kind, group, user, store, instance):
         st.session_state['reimbursement_response_' + instance] = {'nonce': nonce, 'error': 'Sending trips for RTGS is temporarily unavailable.'}
         st.rerun(scope='fragment')
     numbers = result.get('numbers')
-    by_number = {item['trip']['request_number']: item['trip'] for item in group}
-    if not isinstance(numbers, list) or not numbers or len(numbers) != len(set(numbers)) or not set(numbers) <= set(by_number):
+    by_number = {item['trip']['request_number']: item for item in group}
+    if not isinstance(numbers, list) or not numbers or not all(isinstance(number, str) for number in numbers) or len(numbers) != len(set(numbers)) or not set(numbers) <= set(by_number):
         st.session_state['reimbursement_response_' + instance] = {'nonce': nonce, 'error': 'Select valid trips from this group.'}
         st.rerun(scope='fragment')
     try:
-        count = store.clear_reimbursements(user, kind, {number: by_number[number]['updated_at'] for number in numbers})
-    except ValueError as exc:
+        count = store.clear_reimbursements(user, kind, {number: by_number[number]['trip']['updated_at'] for number in numbers})
+    except (ValueError, TypeError, ArithmeticError) as exc:
         st.session_state['reimbursement_response_' + instance] = {'nonce': nonce, 'error': str(exc)}
         st.rerun(scope='fragment')
     else:
+        for number in numbers:
+            item = by_number[number]
+            item.update(cleared=money(item['amount']), outstanding=money(0), ledger_status='Cleared')
+        st.session_state['reimbursement_response_' + instance] = {'nonce': nonce, 'cleared': True}
         st.session_state['pending_payment_notice'] = f'{count} {kind.upper() if kind == "upi" else "Billtee"} trip(s) cleared. Amounts and statuses are updated.'
-        st.rerun()
+        st.rerun(scope='fragment')
 
 
 def render_reimbursement_cards(user, trips, kind, store):
+    if notice := st.session_state.pop('pending_payment_notice', None):
+        st.success(notice)
     labels = {'upi': 'UPI', 'billtee': 'Billtee'}
     title = labels[kind]
     profiles = store.pending_upi_profiles(user)
