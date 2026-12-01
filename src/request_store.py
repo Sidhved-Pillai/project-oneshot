@@ -852,11 +852,11 @@ class RequestStore(SettlementStore):
         if user != 'Shyam':
             raise ValueError('Only Shyam can acknowledge invoice hard copies.')
         with self.engine.begin() as conn:
-            return sum(self.mark_invoice_received(key, user, received=value, _conn=conn)
+            return sum(self.mark_invoice_received(key, user, received=value, _conn=conn, reset_to_pending=True)
                        for key, value in sorted(changes.items()))
 
-    def mark_invoice_received(self, request_number, user, received=True, _conn=None):
-        """Set the desired receipt state atomically, preserving pre-receipt LR fields."""
+    def mark_invoice_received(self, request_number, user, received=True, _conn=None, *, reset_to_pending=False):
+        """Set the receipt state atomically, with optional restoration of pre-receipt LR fields."""
         if user != 'Shyam':
             raise ValueError('Only Shyam can acknowledge invoice hard copies.')
         from zoneinfo import ZoneInfo
@@ -874,6 +874,10 @@ class RequestStore(SettlementStore):
                 data['_hard_copy_previous'] = {key: data[key] for key in ('LR Status', 'Received Date') if key in data}
                 data.update({'LR Status': 'Received', 'Received Date': date,
                              '_hard_copy_received_by': user})
+            elif reset_to_pending:
+                data['LR Status'] = 'Pending'
+                for key in ('Received Date', '_hard_copy_previous', '_hard_copy_received_by'):
+                    data.pop(key, None)
             else:
                 previous = data.pop('_hard_copy_previous', None)
                 if previous is None:
@@ -896,9 +900,12 @@ class RequestStore(SettlementStore):
             values = {'dtr_data': json.dumps(data), 'updated_at': dt.datetime.now()}
             conn.execute(update(requests).where(requests.c.request_number == request_number).values(**values))
             self._insert_revision(conn, request_number, {**dict(row), **values}, source, user)
+            details = f'Received on {date}' if received else (
+                'LR marked Pending and received date cleared' if reset_to_pending else 'Previous LR status and received date restored'
+            )
             conn.execute(insert(activity_logs).values(user_name=user,
                 action='Invoice hard copy received' if received else 'Invoice hard copy receipt reversed',
-                request_number=request_number, details=f'Received on {date}' if received else 'Previous LR status and received date restored'))
+                request_number=request_number, details=details))
         return True
 
     def list_billtee_payments(self):

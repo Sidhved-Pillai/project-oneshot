@@ -11,7 +11,8 @@ from src.invoice_viewer import invoice_viewer_html
 def test_receipt_batch_commits_together_and_rolls_back_on_invalid_trip(tmp_path):
     store = RequestStore(f"sqlite:///{tmp_path / 'batch.db'}")
     first = store.create({'created_by':'Ashok', 'vehicle_number':'TEST1', 'trip_date':dt.date(2026,10,26), 'dtr_data':{'LR Status':'Pending'}})
-    second = store.create({'created_by':'Vijay', 'vehicle_number':'TEST2', 'trip_date':dt.date(2026,10,26), 'dtr_data':{'LR Status':'Pending'}})
+    second = store.create({'created_by':'Vijay', 'vehicle_number':'TEST2', 'trip_date':dt.date(2026,10,26),
+        'dtr_data':{'LR Status':'Received', 'Received Date':'2026-10-25'}})
     with pytest.raises(ValueError):
         store.mark_invoice_receipts({first:True, 'ZZZ-missing':True}, 'Shyam')
     assert json.loads(store.get(first)['dtr_data'])['LR Status'] == 'Pending'
@@ -22,6 +23,18 @@ def test_receipt_batch_commits_together_and_rolls_back_on_invalid_trip(tmp_path)
     assert json.loads(store.get(second)['dtr_data'])['LR Status'] == 'Received'
     assert store.mark_invoice_receipts({first:False, second:True}, 'Shyam') == 1
     assert json.loads(store.get(first)['dtr_data'])['LR Status'] == 'Pending'
+    assert store.mark_invoice_receipts({first:True}, 'Shyam') == 1
+    assert store.mark_invoice_receipts({first:False, second:False}, 'Shyam') == 2
+
+    from io import BytesIO
+    import pandas as pd
+    from src.trip_dtr_report import export_operational_dtr
+
+    snapshot = {row['request_number']: row for row in store.dashboard_snapshot()[0]}
+    frame = pd.DataFrame([json.loads(snapshot[number]['dtr_data']) for number in (first, second)])
+    exported = pd.read_excel(BytesIO(export_operational_dtr(frame)))
+    assert exported['LR Status'].tolist() == ['Pending', 'Pending']
+    assert exported['Received Date'].isna().all()
 
 
 def test_receipt_preserves_trip_and_bank_data_and_first_received_date(tmp_path):
