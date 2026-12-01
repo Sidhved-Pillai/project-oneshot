@@ -2008,7 +2008,7 @@ div[data-testid="stMetric"]{background:linear-gradient(145deg,#f8fbff,#eef6ff);b
 if current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam", "Nikhat", "Vinod", "Nikhil"}:
     render_sid_styles()
     render_sid_header(APP_LOGO, current_user)
-    if current_user == 'Sid':
+    if current_user in {'Sid', 'Vinod'}:
         st.markdown('''<style>
         [data-testid="stTabs"] [data-testid="stTab"]:nth-child(1):before{content:'home'}
         [data-testid="stTabs"] [data-testid="stTab"]:nth-child(2):before{content:'calendar_month'}
@@ -2016,7 +2016,7 @@ if current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok"
         [data-testid="stTabs"] [data-testid="stTab"]:nth-child(4):before{content:'bar_chart'}
         [data-testid="stTabs"] [data-testid="stTab"]:nth-child(5):before{content:'history'}
         </style>''',unsafe_allow_html=True)
-    if current_user in {'Vinod', 'Nikhil'}:
+    if current_user == 'Nikhil':
         st.markdown('''<style>
         [data-testid="stTabs"] [data-testid="stTab"]:nth-child(1):before{content:'home'}
         [data-testid="stTabs"] [data-testid="stTab"]:nth-child(2):before{content:'calendar_add_on'}
@@ -2078,12 +2078,13 @@ def remembered_tab(labels):
     return requested if requested in labels else labels[0]
 
 
-if current_user == 'Sid':
-    tab_names = ['Dashboard', 'Records', 'Ledger', 'Generate Reports', 'Logs']
+if current_user in {'Sid', 'Vinod'}:
+    payment_tab_name = 'Ledger' if current_user == 'Sid' else 'Pending Payments'
+    tab_names = ['Dashboard', 'Records', payment_tab_name, 'Generate Reports', 'Logs']
     dashboard_tab, records_tab, pending_tab, reports_tab, logs_tab = st.tabs(
         tab_names, default=remembered_tab(tab_names))
     new_tab = expense_tab = None
-elif current_user in {'Vinod', 'Nikhil'}:
+elif current_user == 'Nikhil':
     tab_names = ['Dashboard', 'New Entry', 'Direct Expenses', 'Records', 'Pending Payments', 'Generate Reports', 'Logs']
     dashboard_tab, new_tab, expense_tab, records_tab, pending_tab, reports_tab, logs_tab = st.tabs(
         tab_names, default=remembered_tab(tab_names))

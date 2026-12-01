@@ -22,11 +22,11 @@ def finder():
     return scope['duplicate_records']
 
 
-def test_sid_navigation_replaces_entry_tabs_and_other_users_keep_theirs():
+def test_sid_and_vinod_navigation_omit_entry_tabs():
     tree=ast.parse(Path('app.py').read_text())
     navigation=next(n for n in tree.body if isinstance(n,ast.If) and any(isinstance(x,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='dashboard_tab' for target in x.targets for t in ast.walk(target)) for x in ast.walk(n)))
     for user, expected in [('Sid',['Dashboard','Records','Ledger','Generate Reports','Logs']),
-                           ('Vinod',['Dashboard','New Entry','Direct Expenses','Records','Pending Payments','Generate Reports','Logs']),
+                           ('Vinod',['Dashboard','Records','Pending Payments','Generate Reports','Logs']),
                            ('Nikhil',['Dashboard','New Entry','Direct Expenses','Records','Pending Payments','Generate Reports','Logs']),
                            ('Ajit',['New Entry','Direct Expenses','Records','Ledger','Generate Reports','Logs']),
                            ('Nikhat',['Direct Expenses','Records','Ledger','Generate Reports','Logs']),
@@ -39,7 +39,7 @@ def test_sid_navigation_replaces_entry_tabs_and_other_users_keep_theirs():
                'remembered_tab': lambda names: names[0]}
         exec(compile(ast.Module(body=[navigation],type_ignores=[]),'nav','exec'),scope)
         assert labels == expected
-        if user=='Sid':
+        if user in {'Sid', 'Vinod'}:
             assert scope['new_tab'] is scope['expense_tab'] is None
 
 
