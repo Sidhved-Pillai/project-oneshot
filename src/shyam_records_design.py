@@ -36,7 +36,6 @@ def styles(scope='shyam'):
 .st-key-shyam_records_table [class*="receipt_draft_"] label[data-baseweb="checkbox"]{width:30px!important;height:30px!important;min-height:30px!important}
 .st-key-shyam_records_table [class*="receipt_draft_"] label p{font-size:22px!important;color:#0da64c!important}
 .st-key-shyam_records_table [class*="receipt_draft_"] label:has(input:checked) p{color:white!important}
-.st-key-shyam_records_table [class*="st-key-received_done_"] label[data-baseweb="checkbox"]:has(input:checked){background:#087822;border-color:#087822}
 .st-key-shyam_records_filters button[kind="primaryFormSubmit"]{background:linear-gradient(110deg,#1685ff,#0051ff)!important;color:white!important;border:0!important;border-radius:10px!important}
 .sr-filter-title{font-size:20px;font-weight:750;color:#101944;margin-bottom:12px}
 .st-key-shyam_records_filters [data-testid="stFormSubmitButton"]{padding-top:22px}

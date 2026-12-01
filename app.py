@@ -2387,34 +2387,27 @@ def stage_invoice_receipt(request_number, saved_received):
     pending = st.session_state.setdefault('shyam_pending_receipts', {})
     key = f'receipt_draft_{request_number}'
     st.session_state.setdefault(key, pending.get(request_number, saved_received))
-    with st.container(key=f'received_done_{request_number}') if saved_received else nullcontext():
-        marked = st.checkbox('✓', key=key, help='Uncheck to select for marking as NOT received' if saved_received
-                             else 'Check to select for marking as received')
+    marked = st.checkbox('✓', key=key)
     if marked == saved_received:
         pending.pop(request_number, None)
     else:
         pending[request_number] = marked
 
 
-def save_invoice_receipt_batch(received):
+def save_invoice_receipt_batch():
     if current_user != 'Shyam':
         return
-    staged = st.session_state.get('shyam_pending_receipts', {})
-    pending = {request_number: marked for request_number, marked in staged.items() if marked == received}
+    pending = dict(st.session_state.get('shyam_pending_receipts', {}))
     if not pending:
-        st.session_state['receipt_batch_notice'] = 'No records selected for this action.'
+        st.session_state['receipt_batch_notice'] = 'No receipt changes to save.'
         return
     try:
-        changed = store.mark_invoice_receipts(pending, current_user)
+        store.mark_invoice_receipts(pending, current_user)
     except ValueError as exc:
         st.session_state['receipt_batch_error'] = str(exc)
     else:
-        for request_number in pending:
-            staged.pop(request_number)
-            st.session_state.pop(f'receipt_draft_{request_number}', None)
-        status = 'LR Received' if received else 'LR Pending'
-        st.session_state['receipt_batch_notice'] = f'Marked {changed} record(s) as {status}.'
-        st.session_state['receipt_batch_refresh'] = True
+        st.session_state['shyam_pending_receipts'] = {}
+        st.session_state['receipt_batch_notice'] = f'Saved {len(pending)} invoice receipt change(s).'
 
 
 if current_user in {'Sid', 'Vinod', 'Nikhil'}:
@@ -2449,8 +2442,6 @@ def records_page(rows, scope, page_control, previous_control, next_control):
 
 @st.fragment
 def render_records():
-    if current_user == 'Shyam' and st.session_state.pop('receipt_batch_refresh', False):
-        st.rerun()
     with st.container(key=f'{current_user.casefold()}_records' if current_user in {'Shyam', 'Sid', 'Nikhat', 'Vijay', 'Ajit', 'Nitish', 'Gopal', 'Manish', 'Ashok'} else 'standard_records'):
         designed_records = current_user in {'Shyam', 'Sid', 'Nikhil', 'Nikhat', 'Vijay', 'Ajit', 'Nitish', 'Gopal', 'Manish', 'Ashok'}
         if designed_records:
@@ -2719,11 +2710,8 @@ def render_records():
                     if can_delete_visible_record and actions['delete'].button("Delete", icon=":material/delete:", key=f"delete_record_{record['request_number']}", help="Delete record", use_container_width=True):
                         confirm_record_delete(record)
             if current_user == 'Shyam':
-                receive, reverse = st.columns(2)
-                receive.button('Mark Selected Records as Invoice Received', icon=':material/description:', type='primary',
-                               key='save_invoice_receipt_batch', on_click=save_invoice_receipt_batch, args=(True,))
-                reverse.button('Mark Selected as NOT received', key='reverse_invoice_receipt_batch',
-                               on_click=save_invoice_receipt_batch, args=(False,))
+                st.button('Mark Selected Records as Invoice Received', icon=':material/description:', type='primary', key='save_invoice_receipt_batch',
+                          on_click=save_invoice_receipt_batch)
                 if notice := st.session_state.pop('receipt_batch_notice', None):
                     st.success(notice)
                 if error := st.session_state.pop('receipt_batch_error', None):
@@ -2976,9 +2964,8 @@ def render_generate_reports():
                 frame = pd.DataFrame(records, columns=[*RTGS_REVIEW_COLUMNS, "_payment_kind", "_payment_id"])
                 with download_col, st.container(key="report_download_rtgs"):
                     report_file = cached_rtgs_excel(frame, dt.date.today())
-                    create_preview = st.button("Create RTGS Report", type="primary", icon=":material/file_download:",
-                                               disabled=frame.empty or not can_generate_reports, key="create_rtgs_preview")
-                    if create_preview and not frame.empty and can_generate_reports:
+                    if st.button("Create RTGS Report", type="primary", icon=":material/file_download:",
+                                 disabled=frame.empty or not can_generate_reports, key="create_rtgs_preview"):
                         preview_frame = edited_selection.loc[edited_selection['RTGS Status'].eq('Pending')].copy(deep=True)
                         preview_rtgs_report(preview_frame, report_file, selected_request_numbers, start, end,
                                             complete_rtgs_download)

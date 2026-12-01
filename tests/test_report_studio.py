@@ -47,9 +47,6 @@ def counted_read(*args,**kwargs):
     st.session_state['snapshot_reads']=st.session_state.get('snapshot_reads',0)+1
     return original_read(*args,**kwargs)
 store.dashboard_snapshot=counted_read
-original_filters=render_report_filters
-def render_report_filters(*args, **kwargs):
-    return original_filters(*args, today=dt.date(2026,11,16), **kwargs)
 if 'fixture' not in st.session_state:
     trip(store,trip_date=dt.date(2026,11,10),invoice_number='TEST-INV',revenue=3000,rtgs_advance=1000)
     st.session_state['_report_source']=store.dashboard_snapshot()[:3]
