@@ -39,3 +39,22 @@ def test_recovered_draft_uses_new_widget_keys_without_reusing_saved_form_generat
     assert state['trip_5_company_name']=='Draft company'
     assert state['expense_2_category_2']==500
     assert 'trip_4_company_name' not in state
+
+
+def test_draft_is_restored_without_a_notification(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv('DATABASE_URL', f'sqlite:///{tmp_path / "draft.db"}')
+    monkeypatch.setattr('src.entry_drafts._bridge', lambda **kwargs: {
+        'user': 'Nitish', 'boot': 'refreshed-page',
+        'values': {'trip_0_customer_name': 'Draft customer'},
+    })
+    app = AppTest.from_file('app.py')
+    app.session_state['authenticated'] = True
+    app.session_state['authenticated_user'] = 'Nitish'
+    app.run()
+
+    assert not app.exception
+    assert app.text_input(key='trip_1_customer_name').value == 'Draft customer'
+    assert not any('unfinished entry fields were restored' in info.value for info in app.info)
+    assert not any('unfinished entry fields were restored' in toast.proto.body for toast in app.get('toast'))

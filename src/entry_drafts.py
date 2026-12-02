@@ -114,7 +114,4 @@ def entry_draft_bridge(user):
         st.session_state['_entry_draft_boot'] = payload.get('boot')
         st.session_state['_entry_draft_ready'] = True
         if payload.get('values'):
-            st.session_state['_entry_draft_restored_notice'] = True
             st.rerun()
-    if st.session_state.pop('_entry_draft_restored_notice', False):
-        st.info('Your unfinished entry fields were restored. Reattach any invoice files that are no longer shown.')
