@@ -52,7 +52,7 @@ from src.vehicle_placer import CANONICAL_VEHICLE_PLACERS, LOGIN_VEHICLE_PLACERS,
 from src.company_catalog_v2 import COMPANIES, ADD_NEW, NEEDS_COMPANY_REVIEW, COMPANY_REVIEW_USERS, company_choices, is_saint_gobain_name, is_unresolved_saint_gobain, is_unapproved_company
 from src.current_pnl_report_v6 import DIRECT_EXPENSE_COLUMNS
 from src.historical_pnl import combined_branch_pnl, historical_months
-from src.pnl_report import export_pnl_rows
+from src.pnl_excel import export_pnl_rows
 from src.payment_access_v2 import PENDING_PAYMENT_USERS
 from src.records_store_v39 import RequestStore
 from src.sid_dashboard import switch_to_reports

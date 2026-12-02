@@ -13,7 +13,7 @@ def report_source(db_path):
         'src.trip_dtr_report_v3','src.rtgs_report_v3','src.text_normalization_v2','src.transporter_profiles',
         'src.vehicle_normalization','src.vehicle_placer','src.current_pnl_report_v6','src.report_filters_v6','src.report_status','src.report_filters','src.report_grid','src.report_design','src.report_status',
         'src.billtee_payments','src.upi_payments','src.balance_reconciliation','src.balance_payments',
-        'src.report_scroll','src.dtr_dates','src.ashok_dates','src.vijay_finance','src.historical_pnl','src.pnl_report'}
+        'src.report_scroll','src.dtr_dates','src.ashok_dates','src.vijay_finance','src.historical_pnl','src.pnl_excel'}
     helpers={'scope_report_rows','clean_text','number','as_date','unpack','ownership_matches','request_label',
         'rtgs_row_styles','rtgs_remark','trip_auto_remark','dtr_cell_value','changed_dtr_rows',
         'cached_report_dtr_frame','cached_dtr_excel','cached_rtgs_excel','cached_pnl_excel','render_generate_reports'}
