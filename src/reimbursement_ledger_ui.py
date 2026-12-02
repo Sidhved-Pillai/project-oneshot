@@ -95,14 +95,17 @@ def update_reimbursement_ledger(name, kind, group, user, store, instance):
         st.rerun(scope='fragment')
 
 
-def render_reimbursement_cards(user, trips, kind, store):
+def render_reimbursement_cards(user, trips, kind, store, inputs=None):
     if notice := st.session_state.pop('pending_payment_notice', None):
         st.success(notice)
     labels = {'upi': 'UPI', 'billtee': 'Billtee'}
     title = labels[kind]
-    profiles = store.pending_upi_profiles(user)
-    queued = store.list_upi_payments() if kind == 'upi' else store.list_billtee_payments()
-    clearings = store.reimbursement_clearings(user, kind)
+    if inputs is None:
+        profiles = store.pending_upi_profiles(user)
+        queued = store.list_upi_payments() if kind == 'upi' else store.list_billtee_payments()
+        clearings = store.reimbursement_clearings(user, kind)
+    else:
+        queued, profiles, clearings = inputs
     groups = reimbursement_groups(trips, kind, queued, profiles, clearings)
     visible = [group for group in groups if any(item['outstanding'] > 0 for item in group)]
     visible.sort(key=lambda group: -sum(item['outstanding'] for item in group))

@@ -161,7 +161,7 @@ def update_in_ledger(name,rows,queues,records,user,store,instance):
         st.rerun()
 
 
-def render_balance_cards(user,trips,upi_requests,store,snapshot=None):
+def render_balance_cards(user,trips,upi_requests,store,snapshot=None,load_bills=None):
     from .pending_payments import render_payment_styles,payment_groups,transporter_key,view_balance_bills
     render_payment_styles()
     st.markdown('''<style>
@@ -210,7 +210,7 @@ def render_balance_cards(user,trips,upi_requests,store,snapshot=None):
     visible.sort(key=lambda pair:-sum(i['trip']['_outstanding'] for i in pair[1]) if sort.startswith('Total') else pair[0][0]['name'].casefold())
     st.caption(f"{sum(len(m) for _,m in visible)} trips · {len(visible)} transporters · {currency(sum(i['trip']['_outstanding'] for _,m in visible for i in m))}")
     if not visible:st.info('No payments match these filters.');return
-    bills=store.list_balance_bills(user)
+    bills=load_bills() if load_bills is not None else store.list_balance_bills(user)
     pages=max(1,(len(visible)+14)//15);page=min(max(st.session_state.get('ledger_page',1),1),pages)
     for group,matching in visible[(page-1)*15:page*15]:
         name=group[0]['name'];key=hashlib.sha256(name.encode()).hexdigest()[:14]
@@ -219,7 +219,8 @@ def render_balance_cards(user,trips,upi_requests,store,snapshot=None):
             identity,amount,print_col,update_col=st.columns([4,2.1,1.45,1.9],gap='small',vertical_alignment='center')
             identity.markdown(f'<div class="pp-identity"><div class="pp-avatar">{html.escape(name[:1].upper())}</div><div><div class="pp-name">{html.escape(name)}</div><div class="pp-meta">{len(matching)} trips · Last entry: {last:%d %b %Y}</div></div></div>',unsafe_allow_html=True)
             amount.markdown(f'<div class="pp-total"><span>Total Balance Amount</span><strong>{currency(total)}</strong></div>',unsafe_allow_html=True)
-            matching_bills=[bill for bill in bills if transporter_key(bill['transporter_name']) in {transporter_key(name),*(transporter_key(i.get('search_name','')) for i in group)}]
+            aliases={transporter_key(name),*(transporter_key(i.get('search_name','')) for i in group)}
+            matching_bills=[bill for bill in bills if transporter_key(bill['transporter_name']) in aliases]
             with print_col,st.container(key='ledger_print_'+key):
                 if st.button('Print Bill',icon=':material/print:',disabled=not matching_bills,use_container_width=True,key='ledger_print_button_'+key):view_balance_bills(matching_bills,store,user)
             with update_col,st.container(key='ledger_update_'+key):

@@ -8,6 +8,8 @@ import datetime as dt
 from difflib import SequenceMatcher
 from decimal import Decimal
 from collections import defaultdict
+from functools import cache
+from time import monotonic
 
 import pandas as pd
 import streamlit as st
@@ -93,27 +95,43 @@ def payment_groups(trips, kind, requests, profiles):
         groups[key].append({'trip':trip, 'name':name, 'profile':profile, 'amount':value, 'status':status})
     if kind != 'balance':
         return list(groups.values())
+    def bank_accounts(items):
+        return {
+            (re.sub(r'\s+', '', str(item['profile']['BENE_ACC_NO'])),
+             re.sub(r'\s+', '', str(item['profile']['BENE_IFSC'])).upper())
+            for item in items if item['profile'].get('BENE_ACC_NO') and item['profile'].get('BENE_IFSC')
+        }
+
     combined = []
-    for group in sorted(groups.values(), key=lambda g:(transporter_key(g[0]['name']),g[0]['name'])):
-        key = transporter_key(group[0]['name'])
-        def banks(items):
-            return {(re.sub(r'\s+','',str(i['profile'].get('BENE_ACC_NO') or '')),
-                     re.sub(r'\s+','',str(i['profile'].get('BENE_IFSC') or '')).upper())
-                    for i in items if i['profile'].get('BENE_ACC_NO') and i['profile'].get('BENE_IFSC')}
+    candidates = defaultdict(list)
+    keyed_groups = ((transporter_key(group[0]['name']), group) for group in groups.values())
+    for key, group in sorted(keyed_groups, key=lambda pair: (pair[0], pair[1][0]['name'])):
+        digits = tuple(re.findall(r'\d+', key))
+        accounts = bank_accounts(group)
         matches = []
-        for index, known in enumerate(combined):
-            other = transporter_key(known[0]['name'])
-            same_digits = re.findall(r'\d+',key) == re.findall(r'\d+',other)
-            similarity = SequenceMatcher(None,key,other).ratio()
-            bank_match = bool(banks(group) & banks(known))
-            if key == other or (len(key)>=8 and same_digits and
-                ((abs(len(key)-len(other))<=max(len(key),len(other))*.06 and similarity>=.94)
-                 or (bank_match and similarity>=.72))):
-                matches.append(index)
+        for other, known, known_accounts in candidates[digits]:
+            if key == other:
+                matches.append((known, known_accounts))
+                continue
+            if len(key) < 8:
+                continue
+            if accounts & known_accounts:
+                threshold = .72
+            elif abs(len(key) - len(other)) <= max(len(key), len(other)) * .06:
+                threshold = .94
+            else:
+                continue
+            matcher = SequenceMatcher(None, key, other)
+            if matcher.quick_ratio() >= threshold and matcher.ratio() >= threshold:
+                matches.append((known, known_accounts))
         if len(matches) == 1:
-            combined[matches[0]].extend(group)
+            known, known_accounts = matches[0]
+            known.extend(group)
+            known_accounts.update(accounts)
         else:
-            combined.append(list(group))
+            known = list(group)
+            combined.append(known)
+            candidates[digits].append((key, known, accounts))
     # Display a stable, commonly used spelling, without changing saved bank profiles.
     for group in combined:
         counts = defaultdict(int)
@@ -236,27 +254,67 @@ def render_payment_styles():
     </style><div class="pp-intro"><div class="pp-icon">₹</div><div><h2>Pending Payments</h2><p>Review and send pending Balance Payments, UPI or Billtee payments.</p></div></div>''', unsafe_allow_html=True)
 
 
-@st.fragment
 def render_pending_payments(user, trips, balance_requests, upi_requests, store):
     if user not in PENDING_PAYMENT_USERS:
         return
-    kind = st.session_state.get('pending_kind_card', 'balance')
-    balance_snapshot = None
-    if hasattr(store, 'settlement_snapshot') and hasattr(store, 'reimbursement_clearings'):
-        from .ledger_overview import outstanding_totals, render_ledger_overview
-        balance_snapshot = store.settlement_snapshot(user)
-        totals = outstanding_totals(trips, balance_snapshot[0],
-            store.reimbursement_clearings(user, 'upi'),
-            store.reimbursement_clearings(user, 'billtee'))
-        render_ledger_overview(kind, totals)
-    if kind in ('upi', 'billtee') and hasattr(store, 'reimbursement_clearings'):
-        from .reimbursement_ledger_ui import render_reimbursement_cards
-        render_reimbursement_cards(user, trips, kind, store)
-        return
-    if kind == 'balance' and hasattr(store, 'settlement_snapshot'):
-        from .balance_ledger_ui import render_balance_cards
-        render_balance_cards(user, trips, upi_requests, store, snapshot=balance_snapshot)
-        return
+
+    # Keep read reuse local to this app run. Refresh the snapshot on the next
+    # interaction after 30 seconds so other sessions’ changes become visible.
+    @cache
+    def balance_snapshot():
+        return store.settlement_snapshot(user)
+
+    @cache
+    def clearings(kind):
+        return store.reimbursement_clearings(user, kind)
+
+    @cache
+    def overview_totals():
+        from .ledger_overview import outstanding_totals
+        return outstanding_totals(trips, balance_snapshot()[0], clearings('upi'), clearings('billtee'))
+
+    @cache
+    def reimbursement_profiles():
+        return store.pending_upi_profiles(user)
+
+    @cache
+    def reimbursement_inputs(kind):
+        queued = upi_requests if kind == 'upi' else store.list_billtee_payments()
+        return queued, reimbursement_profiles(), clearings(kind)
+
+    @cache
+    def balance_bills():
+        return store.list_balance_bills(user)
+
+    refresh_at = monotonic() + 30
+
+    @st.fragment
+    def render():
+        nonlocal refresh_at
+        if monotonic() >= refresh_at:
+            for reader in (balance_snapshot, clearings, overview_totals, reimbursement_profiles,
+                           reimbursement_inputs, balance_bills):
+                reader.cache_clear()
+            refresh_at = monotonic() + 30
+
+        kind = st.session_state.get('pending_kind_card', 'balance')
+        if hasattr(store, 'settlement_snapshot') and hasattr(store, 'reimbursement_clearings'):
+            from .ledger_overview import render_ledger_overview
+            render_ledger_overview(kind, overview_totals())
+        if kind in ('upi', 'billtee') and hasattr(store, 'reimbursement_clearings'):
+            from .reimbursement_ledger_ui import render_reimbursement_cards
+            render_reimbursement_cards(user, trips, kind, store, inputs=reimbursement_inputs(kind))
+        elif kind == 'balance' and hasattr(store, 'settlement_snapshot'):
+            from .balance_ledger_ui import render_balance_cards
+            render_balance_cards(user, trips, upi_requests, store, snapshot=balance_snapshot(),
+                                 load_bills=balance_bills)
+        else:
+            render_legacy_pending_payments(user, trips, balance_requests, upi_requests, store)
+
+    render()
+
+
+def render_legacy_pending_payments(user, trips, balance_requests, upi_requests, store):
     render_payment_styles()
     from .balance_reconciliation import balance_view
     closing = store.list_balance_reconciliations() if hasattr(store, 'list_balance_reconciliations') else []
