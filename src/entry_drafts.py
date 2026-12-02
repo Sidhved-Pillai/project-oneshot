@@ -8,7 +8,7 @@ import streamlit.components.v1 as components
 
 _bridge = components.declare_component('oneshot_entry_draft', path=str(Path(__file__).with_name('entry_draft_component')))
 FIELD = re.compile(r'^(trip|expense)_(\d+)_([A-Za-z0-9_]+)$')
-EXCLUDED = {'upload','camera','save','save_another','retry_autofill','invoice_evidence','camera_enabled'}
+EXCLUDED = {'upload','camera','save','save_another','retry_autofill','invoice_evidence','camera_enabled','autofill_files','autofill_fields'}
 
 
 def generation(value):

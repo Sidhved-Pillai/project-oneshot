@@ -28,7 +28,10 @@ from src.invoice_recovery_v4 import PRIORITY_FIELDS, scan_context, recover_entry
 from src.business_memory_v3 import build_business_memory, recall
 from src.config import ROOT
 from src.entry_finance import advance_summary, diesel_expense
-from src.entry_state import clear_entry_state, clear_expense_state, entry_state_prefix, expense_state_prefix
+from src.entry_state import (
+    clear_entry_state, clear_expense_state, entry_state_prefix, expense_state_prefix,
+    reconcile_trip_evidence, remember_trip_autofill, trip_field_values,
+)
 from src.expense_linking import link_expenses_to_trips
 from src.invoice_numbers_v4 import combined_invoice_number, normalized_invoice_numbers, reconcile_sequential_invoice_series, user_invoice_duplicates, verified_bisleri_invoice_numbers, invoice_identifier_tokens
 from src.invoice_display import dtr_invoice_text
@@ -2198,17 +2201,43 @@ def render_new_entry():
                 "Invoice evidence shown in Records", [item.name for item in upload], index=len(upload) - 1,
                 key=f"{entry_prefix}_invoice_evidence", help="All files are used for autofill; only this invoice file is displayed in Records.",
             )
+        removed, edited = reconcile_trip_evidence(
+            st.session_state, entry_prefix, tuple(item.file_id for item in upload),
+        )
+        if removed:
+            retry_evidence(entry_prefix)
+            dismiss_trip_month()
+
         if current_user == "Vijay":
             st.session_state[f"{entry_prefix}_invoice_slots"] = max(1, len(upload))
         files = evidence(upload, None)
+        filled_keys = set()
+        before = {}
         if upload:
+            before = trip_field_values(st.session_state, entry_prefix)
             autofill(files, "", entry_prefix)
-        elif current_user != "Vijay":
-            sync_bisleri_invoice_fields(st.session_state, entry_prefix, [])
-            st.session_state.pop(f"{entry_prefix}_evidence_hash", None)
+            st.session_state.update(edited)
+            filled_keys = {
+                key for key, value in trip_field_values(st.session_state, entry_prefix).items()
+                if key not in edited and value != before.get(key)
+                and not key.endswith("_evidence_hash")
+            }
         with st.container(border=current_user not in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"}):
             layout_targets = {}
             values = trip_form(entry_prefix, business_memory, allowed_entry_branches, simplified=current_user == "Manish", layout_targets=layout_targets)
+            if filled_keys:
+                # Capture invoice widgets populated by the split invoice list,
+                # and remarks generated from the extracted trip details.
+                for key, value in trip_field_values(st.session_state, entry_prefix).items():
+                    field = key.removeprefix(f"{entry_prefix}_")
+                    if key in edited or value == before.get(key):
+                        continue
+                    if field in {"remarks", "remarks_generated"} or (
+                        f"{entry_prefix}_invoice_numbers" in filled_keys
+                        and re.fullmatch(r"invoice_number(?:_\d+)?", field)
+                    ):
+                        filled_keys.add(key)
+                remember_trip_autofill(st.session_state, entry_prefix, before, filled_keys)
             repair_reason_missing = values["simplified"] and number(values["repairs_maintenance"]) > 0 and not clean_text(values["repair_reason"])
             invalid_operational_date = values['date'] is None or values['date'] < OPERATIONS_START
             if invalid_operational_date:

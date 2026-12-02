@@ -56,3 +56,83 @@ def test_failed_photo_can_be_retried_without_repeated_background_requests():
     scope['retry_evidence']('trip_0')
     scope['autofill'](files, '', 'trip_0')
     assert len(calls) == 2
+
+
+def test_removing_evidence_restores_autofill_but_preserves_edits():
+    from src.entry_state import reconcile_trip_evidence, remember_trip_autofill, trip_field_values
+
+    state = {'trip_0_date': dt.date(2026, 10, 1), 'trip_0_customer_name': 'Manual customer'}
+    assert reconcile_trip_evidence(state, 'trip_0', ('invoice', 'cheque')) == (False, {})
+    before = trip_field_values(state, 'trip_0')
+    extracted = {
+        'trip_0_date': dt.date(2026, 9, 30),
+        'trip_0_vehicle_number': 'MH12AB1234',
+        'trip_0_from_location': 'Pune',
+        'trip_0_invoice_number': 'INV-1',
+        'trip_0_invoice_number_2': 'INV-2',
+        'trip_0_cases_2': 40.0,
+        'trip_0_bisleri_invoices': [('INV-2', 40, None)],
+        'trip_0_remarks': 'Invoice route',
+    }
+    state.update(extracted)
+    remember_trip_autofill(state, 'trip_0', before, extracted)
+    state['trip_0_vehicle_number'] = 'MH12AB5678'
+
+    assert reconcile_trip_evidence(state, 'trip_0', ('cheque', 'invoice')) == (False, {})
+    removed, edited = reconcile_trip_evidence(state, 'trip_0', ('cheque',))
+    assert removed and edited == {'trip_0_vehicle_number': 'MH12AB5678'}
+    assert state['trip_0_date'] == dt.date(2026, 10, 1)
+    assert state['trip_0_customer_name'] == 'Manual customer'
+    assert state['trip_0_from_location'] == ''
+    assert state['trip_0_invoice_number'] == ''
+    assert state['trip_0_invoice_number_2'] == ''
+    assert state['trip_0_cases_2'] is None
+    assert state['trip_0_bisleri_invoices'] == []
+    assert state['trip_0_remarks'] == ''
+
+
+def test_new_entry_clears_autofill_when_upload_is_removed(tmp_path, monkeypatch):
+    from streamlit.delta_generator import DeltaGenerator
+    from streamlit.testing.v1 import AppTest
+    from src.ai_intake import DTRIntakeRow
+
+    monkeypatch.setenv('DATABASE_URL', f'sqlite:///{tmp_path / "evidence.db"}')
+    monkeypatch.setattr('src.entry_drafts.entry_draft_bridge', lambda *args: None)
+    monkeypatch.setattr('src.invoice_recovery_v4.recover_entry_fields', lambda result, *args: result)
+    row = DTRIntakeRow(company_name='Bisleri International Private Limited', branch='Pune',
+                       vehicle_number='MH12AB1234', from_location='Pune', to_location='Wada',
+                       invoice_number='INV-1', date='2026-10-01')
+    monkeypatch.setattr('src.ai_intake_v6.extract_intake', lambda *args: (SimpleNamespace(rows=[row]), None))
+    uploads = []
+    uploader = DeltaGenerator.file_uploader
+
+    def file_uploader(self, label, *args, **kwargs):
+        if kwargs.get('key') == 'trip_0_upload':
+            return list(uploads)
+        return uploader(self, label, *args, **kwargs)
+
+    monkeypatch.setattr(DeltaGenerator, 'file_uploader', file_uploader)
+    app = AppTest.from_file('app.py', default_timeout=20)
+    app.session_state['authenticated'] = True
+    app.session_state['authenticated_user'] = 'Nitish'
+    app.run()
+    app.text_input(key='trip_0_customer_name').set_value('Manual customer').run()
+    original_date = app.date_input(key='trip_0_date').value
+
+    uploads.append(SimpleNamespace(file_id='invoice', name='invoice.pdf',
+                                   type='application/pdf', getvalue=lambda: b'invoice'))
+    app.run()
+    assert not app.exception
+    assert app.text_input(key='trip_0_invoice_number').value == 'INV-1'
+    assert app.selectbox(key='trip_0_from_location').value == 'Pune'
+    app.text_input(key='trip_0_vehicle_number').set_value('MH12AB5678').run()
+
+    uploads.clear()
+    app.run()
+    assert not app.exception
+    assert app.text_input(key='trip_0_invoice_number').value == ''
+    assert app.selectbox(key='trip_0_from_location').value in (None, '')
+    assert app.selectbox(key='trip_0_to_location').value in (None, '')
+    assert app.date_input(key='trip_0_date').value == original_date
+    assert app.text_input(key='trip_0_vehicle_number').value == 'MH12AB5678'
+    assert app.text_input(key='trip_0_customer_name').value == 'Manual customer'
