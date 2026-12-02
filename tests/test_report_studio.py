@@ -1,6 +1,7 @@
 """Exercise the production report renderer without login/network setup."""
 import ast
 import datetime as dt
+import json
 from pathlib import Path
 from streamlit.testing.v1 import AppTest
 from tests.test_report_filters import run
@@ -12,7 +13,7 @@ def report_source(db_path):
         'src.trip_dtr_report_v3','src.rtgs_report_v3','src.text_normalization_v2','src.transporter_profiles',
         'src.vehicle_normalization','src.vehicle_placer','src.current_pnl_report_v6','src.report_filters_v6','src.report_status','src.report_filters','src.report_grid','src.report_design','src.report_status',
         'src.billtee_payments','src.upi_payments','src.balance_reconciliation','src.balance_payments',
-        'src.report_scroll','src.dtr_dates','src.ashok_dates','src.vijay_finance'}
+        'src.report_scroll','src.dtr_dates','src.ashok_dates','src.vijay_finance','src.historical_pnl','src.pnl_report'}
     helpers={'scope_report_rows','clean_text','number','as_date','unpack','ownership_matches','request_label',
         'rtgs_row_styles','rtgs_remark','trip_auto_remark','dtr_cell_value','changed_dtr_rows',
         'cached_report_dtr_frame','cached_dtr_excel','cached_rtgs_excel','cached_pnl_excel','render_generate_reports'}
@@ -35,6 +36,7 @@ can_generate_reports=can_generate_pnl=True
 KNOWN_COMPANIES=[]
 CUSTOM_COMPANIES=[]
 KNOWN_LOCATIONS=[]
+secret=lambda name:None
 page_intro=lambda *args:None
 workflow_steps=lambda *args:None
 audit_action=lambda *args:None
@@ -152,3 +154,22 @@ def test_rtgs_return_uses_loaded_snapshot_and_removed_actions_stay_removed(tmp_p
     assert app.session_state['snapshot_reads']==reads
     assert not app.expander
     assert not any('Mark selected' in button.label or 'Mark Selected' in button.label for button in app.button)
+
+
+def test_combined_pnl_includes_monthly_actuals_and_live_dates(tmp_path):
+    monthly_row = ["Wada", 700, 0, 700, *([0] * 15), 200, 200, 500]
+    monthly_actuals = json.dumps({"2026-09": [monthly_row]})
+    source = report_source(tmp_path / "pnl.db").replace(
+        "secret=lambda name:None", f"secret=lambda name:{monthly_actuals!r}",
+    )
+    app = AppTest.from_string(source).run()
+    app.get("button_group")[0].set_value(["P&L"])
+    run(app)
+    app.date_input(key="report_from_v2").set_value(dt.date(2026, 9, 1))
+    app.date_input(key="report_to_v2").set_value(dt.date(2026, 11, 10))
+    apply(app, "P&L")
+
+    assert any("September 2026" in caption.value for caption in app.caption)
+    table = next(item.value for item in app.markdown if '<th>Profit</th>' in item.value)
+    assert "Wada" in table
+    assert "3,700.00" in table
