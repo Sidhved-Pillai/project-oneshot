@@ -50,7 +50,9 @@ from src.vijay_locations import canonical_vijay_location
 from src.vehicle_normalization import canonical_vehicle_number
 from src.vehicle_placer import CANONICAL_VEHICLE_PLACERS, LOGIN_VEHICLE_PLACERS, canonical_vehicle_placer
 from src.company_catalog_v2 import COMPANIES, ADD_NEW, NEEDS_COMPANY_REVIEW, COMPANY_REVIEW_USERS, company_choices, is_saint_gobain_name, is_unresolved_saint_gobain, is_unapproved_company
-from src.current_pnl_report_v6 import DIRECT_EXPENSE_COLUMNS, branch_pnl_summary, branch_vehicle_pnl_summary, vehicle_number_pnl_summary, export_pnl
+from src.current_pnl_report_v6 import DIRECT_EXPENSE_COLUMNS
+from src.historical_pnl import combined_branch_pnl, historical_months
+from src.pnl_report import export_pnl_rows
 from src.payment_access_v2 import PENDING_PAYMENT_USERS
 from src.records_store_v39 import RequestStore
 from src.sid_dashboard import switch_to_reports
@@ -230,9 +232,8 @@ def cached_rtgs_excel(frame, report_date):
 
 
 @st.cache_data(show_spinner=False, max_entries=12)
-def cached_pnl_excel(trips, expenses, start, end, ownership_filter):
-    # Finance revision 6: include Tyre Purchased in expense columns and totals.
-    return bytes(export_pnl(trips, expenses, start, end, ownership_filter))
+def cached_pnl_excel(rows, start, end):
+    return export_pnl_rows(rows, start, end)
 
 
 def clean_text(value):
@@ -2777,7 +2778,10 @@ def render_generate_reports():
             row for row in (report_rows if report_type == "P&L" else selected_rows)
             if row.get("report_scope") == "Expense"
         ], all_report_trips)
+        months = {}
         if report_type == "P&L":
+            if pnl_ownership_filter == "Both" and pnl_vehicle_filter == "All":
+                months = historical_months(secret("PNL_MONTHLY_ACTUALS"), start, end)
             if pnl_ownership_filter in {"Own", "Outside"}:
                 expenses = [
                     row for row in expenses
@@ -2788,12 +2792,11 @@ def render_generate_reports():
                     row for row in expenses
                     if canonical_vehicle_number(row.get("vehicle_number")) == pnl_vehicle_filter
                 ]
-            expense_data = allocate_expenses_for_period(
-                [{**row, "categories": unpack(row.get("dtr_data")).get("categories", {})} for row in expenses],
-                start, end,
-            )
-            expenses = expense_data
-        if report_type == 'P&L':
+            expenses = [{**row, "categories": unpack(row.get("dtr_data")).get("categories", {})} for row in expenses]
+            if not months:
+                expense_data = allocate_expenses_for_period(expenses, start, end)
+                expenses = expense_data
+        if report_type == 'P&L' and not months:
             st.caption(f"{len(trips)} trip record(s) and {len(expenses)} direct expense record(s) selected.")
         with st.container(key='report_results'):
             if report_type == "DTR":
@@ -2971,7 +2974,14 @@ def render_generate_reports():
                                             complete_rtgs_download)
 
             else:
-                if pnl_ownership_filter == "Both":
+                if months:
+                    dated_trips = [{**row, "trip_date": as_date(row.get("trip_date"))} for row in trips]
+                    pnl_rows = combined_branch_pnl(
+                        months, start, end, dated_trips, expenses, pnl_reporting.branch_pnl_summary,
+                    )
+                    imported = ", ".join(f"{first:%B %Y}" for first, _ in months)
+                    st.caption(f"Workbook totals applied for {imported}. Other selected dates use app entries.")
+                elif pnl_ownership_filter == "Both":
                     pnl_rows = pnl_reporting.branch_pnl_summary(trips, expense_data)
                 elif pnl_ownership_filter == "Vehicle No. Wise":
                     pnl_rows = pnl_reporting.vehicle_number_pnl_summary(trips, expense_data)
@@ -2980,7 +2990,7 @@ def render_generate_reports():
                 frame = pd.DataFrame(pnl_rows)
                 st.subheader(f"P&L Report ({pnl_ownership_filter})")
                 pnl_table(frame)
-                st.download_button("Download P&L Report", cached_pnl_excel(trips, expense_data, start, end, pnl_ownership_filter), f"PNL-{start}-{end}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", disabled=not can_generate_pnl, on_click=audit_action, args=("Downloaded P&L report", "", f"{start:%d/%m/%Y} to {end:%d/%m/%Y}"))
+                st.download_button("Download P&L Report", cached_pnl_excel(pnl_rows, start, end), f"PNL-{start}-{end}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", disabled=not can_generate_pnl, on_click=audit_action, args=("Downloaded P&L report", "", f"{start:%d/%m/%Y} to {end:%d/%m/%Y}"))
 with reports_tab:
     # This runs on full app refreshes; fragment-only report actions reuse the
     # current snapshot and do not rebuild New Entry, Records or the dashboard.

@@ -413,6 +413,10 @@ def export_pnl(trip_rows, expense_rows, start_date, end_date, ownership=None):
         rows = branch_vehicle_pnl_summary(trip_rows, expense_rows, ownership)
     else:
         rows = branch_pnl_summary(trip_rows, expense_rows)
+    return export_pnl_rows(rows, start_date, end_date)
+
+
+def export_pnl_rows(rows, start_date, end_date):
     frame = pd.DataFrame(rows)
     output = BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
