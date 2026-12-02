@@ -292,13 +292,37 @@ class RequestStore(SettlementStore):
         return clean
 
     def create(self, values):
-        clean = self._clean_values(values)
         with self.engine.begin() as conn:
-            result = conn.execute(insert(requests).values(**clean))
-            row_id = result.inserted_primary_key[0]
-            number = f"REQ-{values['trip_date']:%Y%m}-{row_id:06d}"
-            conn.execute(update(requests).where(requests.c.id == row_id).values(request_number=number))
-            self._insert_revision(conn, number, dict(conn.execute(select(*REQUEST_METADATA_COLUMNS).where(requests.c.id == row_id)).mappings().one()), "initial", clean.get("created_by", ""))
+            return self._create_record(conn, values)
+
+    def create_trip(self, values, duplicate_check):
+        """Check the member's live identifiers and save in the same transaction."""
+        with self.engine.begin() as conn:
+            if values.get("company_name") != "Empty Vehicle":
+                user = values["created_by"]
+                if conn.dialect.name == "postgresql":
+                    conn.execute(select(func.pg_advisory_xact_lock(func.hashtext("trip-entry:" + user))))
+                elif conn.dialect.name == "sqlite":
+                    conn.exec_driver_sql("BEGIN IMMEDIATE")
+                existing = conn.execute(select(
+                    requests.c.created_by, requests.c.invoice_number, requests.c.dtr_data, requests.c.status,
+                ).where(
+                    func.trim(requests.c.created_by) == user,
+                    requests.c.is_archived.is_(False),
+                    requests.c.status != "Cancelled",
+                )).mappings().all()
+                if duplicate_check(existing):
+                    raise ValueError("This invoice or LR is already saved. No duplicate was created.")
+            return self._create_record(conn, values)
+
+    def _create_record(self, conn, values):
+        clean = self._clean_values(values)
+        result = conn.execute(insert(requests).values(**clean))
+        row_id = result.inserted_primary_key[0]
+        number = f"REQ-{values['trip_date']:%Y%m}-{row_id:06d}"
+        row = conn.execute(update(requests).where(requests.c.id == row_id)
+                           .values(request_number=number).returning(*REQUEST_METADATA_COLUMNS)).mappings().one()
+        self._insert_revision(conn, number, dict(row), "initial", clean.get("created_by", ""), new_record=True)
         return number
 
     def create_many(self, values_list):
@@ -306,15 +330,7 @@ class RequestStore(SettlementStore):
             return self._create_many(conn, values_list)
 
     def _create_many(self, conn, values_list):
-        numbers = []
-        for values in values_list:
-            result = conn.execute(insert(requests).values(**self._clean_values(values)))
-            row_id = result.inserted_primary_key[0]
-            number = f"REQ-{values['trip_date']:%Y%m}-{row_id:06d}"
-            conn.execute(update(requests).where(requests.c.id == row_id).values(request_number=number))
-            self._insert_revision(conn, number, dict(conn.execute(select(*REQUEST_METADATA_COLUMNS).where(requests.c.id == row_id)).mappings().one()), "initial", values.get("created_by", ""))
-            numbers.append(number)
-        return numbers
+        return [self._create_record(conn, values) for values in values_list]
 
     def load_workbook_draft(self, owner):
         with self.engine.connect() as conn:
@@ -449,9 +465,12 @@ class RequestStore(SettlementStore):
         excluded = {"source_image"}
         return json.dumps({key: value for key, value in values.items() if key not in excluded}, default=str)
 
-    def _insert_revision(self, conn, request_number, values, change_source, edited_by):
-        previous = conn.execute(select(record_revisions.c.id).where(
-            record_revisions.c.request_number == request_number).order_by(record_revisions.c.id.desc()).limit(1)).scalar_one_or_none()
+    def _insert_revision(self, conn, request_number, values, change_source, edited_by, *, new_record=False):
+        previous = None
+        if not new_record:
+            previous = conn.execute(select(record_revisions.c.id).where(
+                record_revisions.c.request_number == request_number
+            ).order_by(record_revisions.c.id.desc()).limit(1)).scalar_one_or_none()
         inserted = conn.execute(insert(record_revisions).values(
             request_number=request_number, batch_id=values.get("batch_id"),
             report_scope=values.get("report_scope", ""), snapshot=self._revision_snapshot(values),

@@ -101,7 +101,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 hide_manage_app()
-STORE_INTERFACE_VERSION = 41
+STORE_INTERFACE_VERSION = 42
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
 NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]
@@ -788,7 +788,11 @@ def sync_bisleri_invoice_fields(state, prefix, invoices):
 def autofill(files, instruction, prefix, mode="ENTRY"):
     if not files:
         return
-    signature = hashlib.sha256(b"".join(item["data"] for item in files) + instruction.encode()).hexdigest()
+    digest = hashlib.sha256()
+    for item in files:
+        digest.update(item["data"])
+    digest.update(instruction.encode())
+    signature = digest.hexdigest()
     if st.session_state.get(f"{prefix}_evidence_hash") == signature:
         return
     if st.session_state.get(f"{prefix}_failed_evidence_hash") == signature:
@@ -910,6 +914,8 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
                         if resolved is None:
                             st.warning("The evidence date is outside the current month. Please select the correct trip date before saving.")
                         st.session_state[state_key] = resolved
+                    elif mode == "ENTRY" and field in {"from_location", "to_location"}:
+                        st.session_state[state_key] = canonical_location(value, KNOWN_LOCATIONS)
                     else:
                         st.session_state[state_key] = as_date(value) if field == "date" else value
         # Older cached AI responses used one combined identifier. Preserve it
@@ -983,8 +989,8 @@ def trip_payload(v, files, invoice_filename=None):
     if current_user == 'Vijay':
         v = {**v, 'lr_number': v['invoice_number']}
     company = clean_text(v['company_name']) if v.get('custom_company_name') else canonical_company(v["company_name"], KNOWN_COMPANIES)
-    origin = canonical_location(v["from_location"], KNOWN_LOCATIONS)
-    destination = canonical_location(v["to_location"], KNOWN_LOCATIONS)
+    origin = clean_text(v["from_location"])
+    destination = clean_text(v["to_location"])
     capacity = canonical_vehicle_capacity(v["vehicle_capacity"])
     vehicle_number = canonical_vehicle_number(v["vehicle_number"])
     transporter_name = canonical_transporter_name(v["transporter_name"], current_user)
@@ -1168,12 +1174,25 @@ def update_manish_diesel(prefix, changed):
     )
 
 
+def trip_location_selector(column, label, prefix, field):
+    key = f"{prefix}_{field}"
+    selected = clean_text(st.session_state.get(key))
+    options = KNOWN_LOCATIONS
+    if selected:
+        selected = next((location for location in options if location.casefold() == selected.casefold()), selected)
+        if selected not in options:
+            options = [*options, selected]
+        st.session_state[key] = selected
+    return column.selectbox(
+        label, options, index=options.index(selected) if selected else None, key=key,
+        accept_new_options=True, placeholder="Type or select a location",
+    ) or ""
+
+
 def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_targets=None):
     v = {}
     normalization = {
         "company_name": lambda value: canonical_company(value, KNOWN_COMPANIES),
-        "from_location": lambda value: canonical_location(value, KNOWN_LOCATIONS),
-        "to_location": lambda value: canonical_location(value, KNOWN_LOCATIONS),
         "vehicle_capacity": canonical_vehicle_capacity,
         "vehicle_number": canonical_vehicle_number,
     }
@@ -1237,8 +1256,8 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
         if selected_company == '' and unrecognized_company:
             st.warning('Review the extracted company and select one of the approved names.')
         if v['company_name'] == 'Empty Vehicle':
-            v['from_location'] = c1.text_input('From *', key=f'{prefix}_from_location')
-            v['to_location'] = c2.text_input('To *', key=f'{prefix}_to_location')
+            v['from_location'] = trip_location_selector(c1, 'From *', prefix, 'from_location')
+            v['to_location'] = trip_location_selector(c2, 'To *', prefix, 'to_location')
             v['vehicle_number'] = st.text_input('Truck No. *', key=f'{prefix}_vehicle_number')
             v.update({field: '' for field in ('customer_name','lr_number','invoice_number','vehicle_capacity',
                 'ownership_type','driver_name','vehicle_placed_by','beneficiary_name','transporter_name',
@@ -1252,8 +1271,8 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
         v['branch'] = c2.selectbox("Branch *", branch_choices, index=branch_choices.index(current_branch), key=branch_key, placeholder="Select a branch")
         v["customer_name"] = customer_col.text_input("Customer Name", key=f"{prefix}_customer_name", placeholder="e.g., Shraddha Enterprises", help="The party receiving the goods, as shown under Ship To / Consignee on the invoice.")
         c1, c2 = st.columns(2)
-        v["from_location"] = c1.text_input("From *", key=f"{prefix}_from_location", placeholder="e.g., Talegaon, Pune")
-        v["to_location"] = c2.text_input("To *", key=f"{prefix}_to_location", placeholder="e.g., Bhiwandi, Thane")
+        v["from_location"] = trip_location_selector(c1, "From *", prefix, "from_location")
+        v["to_location"] = trip_location_selector(c2, "To *", prefix, "to_location")
         c1, c2 = st.columns(2)
         lr_key = f"{prefix}_lr_number"
         if current_user != 'Vijay':
@@ -2113,19 +2132,28 @@ def finish_trip_save(payload, generation):
         return
     if payload.get('created_by') != current_user:
         raise ValueError('The signed-in user changed. Reopen the entry before saving.')
-    latest = store.list(status='All active')
-    if not empty_vehicle and (user_invoice_duplicates(latest, current_user, payload.get('invoice_number')) or user_lr_duplicates(latest, current_user, payload.get('dtr_data', {}).get('LR No.'))):
-        st.error('This invoice or LR is already saved. No duplicate was created.')
+
+    def has_duplicates(latest):
+        return (user_invoice_duplicates(latest, current_user, payload.get('invoice_number'))
+                or user_lr_duplicates(latest, current_user, payload.get('dtr_data', {}).get('LR No.')))
+
+    try:
+        saved = store.create_trip(payload, has_duplicates)
+    except ValueError as exc:
+        st.error(str(exc))
         return
-    saved = store.create(payload)
-    audit_action('Created trip record', saved, request_label(saved, payload['trip_date']))
+    st.session_state.pop('_trip_date_confirmation', None)
     st.session_state['saved_entry_notice'] = f"Saved {request_label(saved, payload['trip_date'])}. Ready for another entry."
     st.session_state['reset_trip_form'] = True
     st.session_state['new_entry_generation'] = generation + 1
     st.rerun()
 
 
-@st.dialog('Confirm entry date')
+def dismiss_trip_month():
+    st.session_state.pop('_trip_date_confirmation', None)
+
+
+@st.dialog('Confirm entry date', on_dismiss=dismiss_trip_month)
 def confirm_trip_month(payload, generation):
     st.write(f"The date is set as {payload['trip_date']:%d %B %Y}. Are you sure you want to proceed?")
     if payload['trip_date'] > dt.date.today():
@@ -2134,6 +2162,7 @@ def confirm_trip_month(payload, generation):
     if yes.button('Yes', type='primary', key='confirm_outside_month_yes'):
         finish_trip_save(payload, generation)
     if no.button('No', key='confirm_outside_month_no'):
+        dismiss_trip_month()
         st.rerun()
 
 
@@ -2201,15 +2230,13 @@ def render_new_entry():
                                  or values['invalid_new_company'])
             save_target = layout_targets['save'] if current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"} else st
             if save_target.button("Save and Add Another" if current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"} else "Save and Another Entry", type="primary", disabled=save_disabled, key=f"{entry_prefix}_save", use_container_width=current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"}):
-                latest = store.list(status="All active")
-                if not empty_vehicle and (user_invoice_duplicates(latest, current_user, values["invoice_number"]) or user_lr_duplicates(latest, current_user, values["lr_number"])):
-                    st.error("This invoice or LR was saved by another session. Refresh and review the existing record before saving.")
-                    st.stop()
                 payload = {**trip_payload(values, files, invoice_filename), 'created_by': current_user}
                 if entry_date_requires_confirmation(values['date'], dt.date.today()):
-                    confirm_trip_month(payload, entry_generation)
+                    st.session_state['_trip_date_confirmation'] = (payload, entry_generation)
                 else:
                     finish_trip_save(payload, entry_generation)
+        if confirmation := st.session_state.get('_trip_date_confirmation'):
+            confirm_trip_month(*confirmation)
 
 if new_tab is not None:
     with new_tab:

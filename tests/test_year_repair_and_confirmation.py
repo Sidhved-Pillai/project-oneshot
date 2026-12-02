@@ -38,7 +38,7 @@ def test_legacy_repair_preserves_identity_evidence_payments_and_is_idempotent(tm
 
 def dialog_app():
     tree=ast.parse(Path('app.py').read_text())
-    selected=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in {'finish_trip_save','confirm_trip_month'}]
+    selected=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in {'finish_trip_save','confirm_trip_month','dismiss_trip_month'}]
     source='''
 import streamlit as st
 import datetime as dt
@@ -46,8 +46,8 @@ current_user='Nitish'
 clean_text=lambda value: str(value or '').strip()
 st.session_state.setdefault('_saved',[])
 class Store:
-    def list(self,**kwargs):return []
-    def create(self,payload):
+    def create_trip(self,payload,duplicate_check):
+        assert not duplicate_check([])
         st.session_state['_saved'].append(payload)
         return 'REQ1'
 store=Store()
@@ -93,3 +93,47 @@ def test_new_trip_rejects_missing_invoice_before_building_or_saving(invoice):
         namespace['trip_payload']({'invoice_number': invoice}, [])
     namespace['finish_trip_save']({'invoice_number': invoice}, 0)
     assert errors == ['Invoice number is required before saving a trip.']
+
+
+def test_manual_entry_remembers_location_after_confirming_prior_month(tmp_path, monkeypatch):
+    from streamlit.proto.WidgetStates_pb2 import WidgetState
+    from streamlit.testing.v1.element_tree import Selectbox
+
+    monkeypatch.setenv('DATABASE_URL', f"sqlite:///{tmp_path / 'entry.db'}")
+    monkeypatch.setattr('src.entry_drafts.entry_draft_bridge', lambda *args: None)
+    original_widget_state = Selectbox._widget_state.fget
+
+    def widget_state(widget):
+        # AppTest 1.50 only serializes options already in the list.
+        if widget.proto.accept_new_options and widget.value and widget.value not in widget.options:
+            return WidgetState(id=widget.id, string_value=widget.value)
+        return original_widget_state(widget)
+
+    monkeypatch.setattr(Selectbox, '_widget_state', property(widget_state))
+    store = RequestStore(f"sqlite:///{tmp_path / 'entry.db'}")
+    prior_month = dt.date.today().replace(day=1) - dt.timedelta(days=1)
+    if prior_month.year < 2026:
+        pytest.skip('No prior operational month exists yet.')
+    store.create({'trip_date': prior_month, 'vehicle_number': 'MH01AA0001',
+                  'from_location': 'Pune', 'to_location': 'Wada'})
+    app = AppTest.from_file('app.py', default_timeout=20)
+    app.session_state['authenticated'] = True
+    app.session_state['authenticated_user'] = 'Nitish'
+    app.run()
+    app.selectbox(key='trip_0_company_name').select('Empty Vehicle').run()
+    app.date_input(key='trip_0_date').set_value(prior_month)
+    app.text_input(key='trip_0_vehicle_number').set_value('MH01AA1234')
+    app.selectbox(key='trip_0_from_location').select('Pune')
+    app.selectbox(key='trip_0_to_location').set_value('New Warehouse Gate 6')
+    app.run()
+    app.button(key='trip_0_save').click().run()
+    assert len(store.list()) == 1
+    app.button(key='confirm_outside_month_yes').click().run()
+    assert not app.exception
+    rows = store.list()
+    assert len(rows) == 2
+    saved = next(row for row in rows if row['created_by'] == 'Nitish')
+    assert saved['trip_date'] == prior_month
+    assert saved['to_location'] == 'New Warehouse Gate 6'
+    for field in ('from_location', 'to_location'):
+        assert 'New Warehouse Gate 6' in app.selectbox(key=f'trip_1_{field}').options

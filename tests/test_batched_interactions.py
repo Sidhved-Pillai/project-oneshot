@@ -39,7 +39,8 @@ business_memory = {}
 historical_business_memory = {}
 KNOWN_COMPANIES = []
 CUSTOM_COMPANIES = []
-KNOWN_LOCATIONS = []
+KNOWN_LOCATIONS = sorted({row[field] for row in normalization_rows
+                          for field in ("from_location", "to_location") if row.get(field)})
 st.session_state.setdefault('test_branch','Pune' if current_user != 'Vijay' else 'Andheri')
 st.session_state.setdefault('test_ownership_type','Outside')
 st.session_state.setdefault('test_vehicle_number','MH14JL9818' if current_user != 'Vijay' else 'MH17AG4504')
@@ -68,17 +69,17 @@ def test_entry_preserves_original_controls_without_extra_buttons():
 
 
 def test_empty_vehicle_only_shows_trip_identifiers():
-    app = trip_app('Manish')
+    app = trip_app('Manish', [{'from_location': 'Pune', 'to_location': 'Wada'}])
     next(widget for widget in app.selectbox if widget.label == 'Company name').select('Empty Vehicle').run()
     assert not app.exception
     labels = {widget.label for widget in app.text_input}
-    assert labels == {'From *', 'To *', 'Truck No. *'}
-    assert not any(widget.label == 'Branch *' for widget in app.selectbox)
+    assert labels == {'Truck No. *'}
+    assert {widget.label for widget in app.selectbox} == {'Company name', 'From *', 'To *'}
     values = app.session_state['test_returned_values']
     assert values['company_name'] == 'Empty Vehicle'
     assert values['invoice_number'] == '' and values['branch'] == ''
-    next(widget for widget in app.text_input if widget.label == 'From *').set_value('Pune').run()
-    next(widget for widget in app.text_input if widget.label == 'To *').set_value('Wada').run()
+    next(widget for widget in app.selectbox if widget.label == 'From *').select('Pune').run()
+    next(widget for widget in app.selectbox if widget.label == 'To *').select('Wada').run()
     assert not app.exception
     payload = app.session_state['test_payload']
     assert payload['company_name'] == 'Empty Vehicle' and payload['invoice_number'] == ''
