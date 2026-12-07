@@ -161,6 +161,23 @@ def update_in_ledger(name,rows,queues,records,user,store,instance):
         st.rerun()
 
 
+def ledger_bill_preview(name, rows, user):
+    from .balance_bill_v3 import make_bill
+
+    bill = make_bill([(row, row['_outstanding']) for row in rows], user)
+    for row in bill['rows']:
+        row['Balance Amt.'] = row['queued_amount']
+        row['billtee'] = '0.00'
+    return {
+        **bill,
+        'transporter': name,
+        'profile': {},
+        'bill_number': 'Ledger balance',
+        'created_at': today().isoformat(),
+        'ledger_preview': True,
+    }
+
+
 def render_balance_cards(user,trips,upi_requests,store,snapshot=None,load_bills=None):
     from .pending_payments import render_payment_styles,payment_groups,transporter_key,view_balance_bills
     render_payment_styles()
@@ -222,7 +239,10 @@ def render_balance_cards(user,trips,upi_requests,store,snapshot=None,load_bills=
             aliases={transporter_key(name),*(transporter_key(i.get('search_name','')) for i in group)}
             matching_bills=[bill for bill in bills if transporter_key(bill['transporter_name']) in aliases]
             with print_col,st.container(key='ledger_print_'+key):
-                if st.button('Print Bill',icon=':material/print:',disabled=not matching_bills,use_container_width=True,key='ledger_print_button_'+key):view_balance_bills(matching_bills,store,user)
+                if st.button('Print Bill', icon=':material/print:', use_container_width=True,
+                             key='ledger_print_button_'+key):
+                    preview = ledger_bill_preview(name, [item['trip'] for item in matching], user)
+                    view_balance_bills(matching_bills, store, user, ledger_preview=preview)
             with update_col,st.container(key='ledger_update_'+key):
                 if st.button('Update in Ledger',icon=':material/edit:',use_container_width=True,key='ledger_update_button_'+key):
                     update_in_ledger(name,[i['trip'] for i in group],queues,list(records),user,store,uuid.uuid4().hex)

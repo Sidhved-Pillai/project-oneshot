@@ -103,12 +103,20 @@ def date_text(value):
 
 
 def payment_status(bill):
+    if bill.get("ledger_preview"):
+        return "Ledger balance for selected trips"
     if bill.get('settlement_tracking'):
         paid=money(bill.get('confirmed_paid_amount')); requested=totals(bill)['grand_total']
         return 'Payment confirmed' if paid>=requested else 'Sent to RTGS — awaiting payment confirmation' if not paid else f'Partially paid — {format_inr(paid)} of {format_inr(requested)} confirmed'
     statuses = bill.get('payment_status', {})
     paid = sum(statuses.get(row['request_number']) is True for row in bill['rows'])
     return 'Paid / RTGS Done' if paid == len(bill['rows']) else 'Sent to RTGS — payment pending' if not paid else f'Partly paid — {paid} of {len(bill["rows"])} trips marked RTGS Done'
+
+
+def statement_note(bill):
+    if bill.get('ledger_preview'):
+        return 'Current Ledger balance for the selected filters.'
+    return 'RTGS submission statement. Payment status reflects recorded settlement for tracked batches; legacy statements retain RTGS Done marking.'
 
 
 def render_bill_html(bill):
@@ -121,14 +129,14 @@ def render_bill_html(bill):
         cells.append('<tr>'+''.join('<td>'+esc(table_amount(values.get(col)) if col in MONEY and col != 'Diesel Qty' else values.get(col,''))+'</td>' for col in COLUMNS)+'</tr>')
     sums = '<tr class="total">'+''.join('<td>'+ (esc(str(total[col]) if col == 'Diesel Qty' else table_amount(total[col])) if col in MONEY else 'Total' if col == 'Sr. No.' else '')+'</td>' for col in COLUMNS)+'</tr>'
     profile = bill['profile']
-    adjustment = f'<p>Saved-record reconciliation difference: {esc(format_inr(total["adjustment"]))}. The grand total matches the amounts submitted to RTGS.</p>' if total['adjustment'] else ''
+    adjustment = f'<p>Saved-record reconciliation difference: {esc(format_inr(total["adjustment"]))}. The grand total matches the amounts submitted to RTGS.</p>' if total['adjustment'] and not bill.get('ledger_preview') else ''
     return f'''<!doctype html><html><head><meta charset="utf-8"><style>
     body{{font:11px Arial;color:#111;margin:14px}}h2{{text-align:center;margin:8px 0 30px}}table{{border-collapse:collapse;width:100%;table-layout:fixed}}td,th{{border:1px solid #222;padding:5px 3px;overflow-wrap:anywhere}}td:nth-child(2),td:nth-child(n+10):nth-child(-n+17){{font-size:9px;white-space:nowrap}}td:nth-child(n+10):nth-child(-n+17){{text-align:right}}th{{font-style:italic;background:#f5f7fa}}.total{{font-weight:bold}}.head,.footer{{display:flex;justify-content:space-between;gap:20px;margin:10px 0}}.bank{{border:1px solid #222;padding:12px;min-width:45%}}.signature{{text-align:right;margin:45px 60px 10px}}button{{padding:9px 18px;cursor:pointer}}@page{{size:A4 landscape;margin:9mm}}@media print{{button{{display:none}}body{{margin:0;font-size:8px}}td:nth-child(2),td:nth-child(n+10):nth-child(-n+17){{font-size:7px}}thead{{display:table-header-group}}tr{{break-inside:avoid}}}}
     </style></head><body><button onclick="window.print()">Print / Save PDF</button>
     <h2>{esc(bill['transporter'])}</h2><div class="head"><div>To,<br><b>Ubiquity Transtech Pvt Ltd.</b></div><div><b>Bill No.: {esc(bill['bill_number'])}</b><br>Date: {esc(date_text(bill['created_at']))}<br>{esc(payment_status(bill))}</div></div>
     <table><colgroup>{''.join(f'<col style="width:{width/sum(WIDTHS)*100:.2f}%">' for width in WIDTHS)}</colgroup><thead><tr>{''.join('<th>'+esc(col)+'</th>' for col in COLUMNS)}</tr></thead><tbody>{''.join(cells)}{sums}</tbody></table>
     <div class="footer"><div class="bank"><b>Bank Detail :- NEFT/RTGS</b><br>Name: {esc(profile.get('BNF_NAME'))}<br>A/c No.: {esc(profile.get('BENE_ACC_NO'))}<br>IFSC: {esc(profile.get('BENE_IFSC'))}<br>Bank Name: {esc(profile.get('Bank Name'))}</div><div>Transporter Adv. for Billtee paid: <b>{esc(format_inr(total['billtee']))}</b><h3>Grand Total: {esc(format_inr(total['grand_total']))}</h3></div></div>
-    {adjustment}<p><b>Rupees in Words: {esc(words(total['grand_total']))}</b></p><p>RTGS submission statement. Payment status reflects the recorded settlement for tracked batches; legacy statements retain their RTGS Done marking.</p><div class="signature">Authorised Signature</div></body></html>'''
+    {adjustment}<p><b>Rupees in Words: {esc(words(total['grand_total']))}</b></p><p>{esc(statement_note(bill))}</p><div class="signature">Authorised Signature</div></body></html>'''
 
 
 def export_bill(bill):
@@ -164,8 +172,8 @@ def export_bill(bill):
     ws.cell(last+2,17,float(total['billtee'])).number_format='#,##0.00'
     merged(last+7,1,13,'Rupees in Words: '+words(total['grand_total']),True)
     merged(last+7,14,16,'Grand Total:',True);ws.cell(last+7,17,float(total['grand_total'])).number_format='#,##0.00'
-    merged(last+9,1,18,'RTGS submission statement. Payment status reflects recorded settlement for tracked batches; legacy statements retain RTGS Done marking.')
-    if total['adjustment']:merged(last+10,1,18,'Saved-record reconciliation difference: '+format_inr(total['adjustment'])+'; grand total matches submitted RTGS amounts.')
+    merged(last+9,1,18,statement_note(bill))
+    if total['adjustment'] and not bill.get('ledger_preview'):merged(last+10,1,18,'Saved-record reconciliation difference: '+format_inr(total['adjustment'])+'; grand total matches submitted RTGS amounts.')
     merged(last+12,13,18,'Authorised Signature')
     thin=Side(style='thin',color='333333')
     for row in ws.iter_rows(min_row=7,max_row=last,max_col=18):

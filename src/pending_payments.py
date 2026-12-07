@@ -190,17 +190,22 @@ def send_reviewed_group(selected, kind, user, store):
 
 
 @st.dialog('Print Bill', width='large')
-def view_balance_bills(bills, store, user):
+def view_balance_bills(bills, store, user, ledger_preview=None):
     from .balance_bill_v3 import render_bill_html, export_bill
     choices = {row['id']:f"BP-{row['id']:06d} · {row['transporter_name']} · {row['trip_count']} trips · {format_inr(row['amount'])}" for row in bills}
+    if ledger_preview is not None:
+        choices[None] = 'Current Ledger balance'
     chosen = st.selectbox('Bill', list(choices), format_func=choices.get)
     if chosen is None:
-        return
-    try:
-        bill = store.get_balance_bill(chosen, user)
-    except ValueError as exc:
-        st.error(str(exc))
-        return
+        if ledger_preview is None:
+            return
+        bill = ledger_preview
+    else:
+        try:
+            bill = store.get_balance_bill(chosen, user)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
     content = render_bill_html(bill)
     excel_col, print_col = st.columns(2)
     excel_col.download_button('Download Excel bill', export_bill(bill),

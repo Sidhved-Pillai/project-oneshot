@@ -9,6 +9,7 @@ from sqlalchemy import select, func
 from src.balance_bill import totals, export_bill, render_bill_html, words, payment_status
 from src.request_store import RequestStore, balance_bills
 from src.balance_payments import BALANCE_PREFIX
+from src.payment_access import PENDING_PAYMENT_USERS
 
 
 def trip(store, invoice='TEST1', account='001234', name='Example Transport'):
@@ -114,3 +115,26 @@ def test_upi_submissions_do_not_create_transporter_bills(tmp_path):
             {'BNF_NAME':'Example Staff','BENE_ACC_NO':'000123','BENE_IFSC':'TEST0000001'})))
     assert store.send_pending_payments({number:store.get(number)['updated_at']},'upi','Sid')==1
     assert store.list_balance_bills('Sid')==[]
+
+
+@pytest.mark.parametrize('user', sorted(PENDING_PAYMENT_USERS))
+def test_ledger_can_print_before_rtgs_submission(tmp_path, user):
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_string(f"""
+from src.balance_ledger_ui import render_balance_cards
+from src.request_store import RequestStore
+from tests.test_balance_bills import trip
+
+store = RequestStore({'sqlite:///' + str(tmp_path / 'print.db')!r})
+if not store.settlement_snapshot({user!r})[0]:
+    trip(store)
+render_balance_cards({user!r}, [], {{}}, store)
+""").run()
+    button = next(button for button in app.button if button.label == 'Print Bill')
+    assert not button.proto.disabled
+    button.click().run()
+    assert not app.exception
+    assert {button.proto.label for button in app.get('download_button')} == {
+        'Download Excel bill', 'Download printable bill',
+    }
