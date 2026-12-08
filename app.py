@@ -54,7 +54,7 @@ from src.vehicle_normalization import canonical_vehicle_number
 from src.vehicle_placer import CANONICAL_VEHICLE_PLACERS, LOGIN_VEHICLE_PLACERS, canonical_vehicle_placer
 from src.company_catalog_v2 import COMPANIES, ADD_NEW, NEEDS_COMPANY_REVIEW, COMPANY_REVIEW_USERS, company_choices, is_saint_gobain_name, is_unresolved_saint_gobain, is_unapproved_company
 from src.current_pnl_report_v6 import DIRECT_EXPENSE_COLUMNS
-from src.historical_pnl import combined_branch_pnl, historical_months
+from src.historical_pnl import combined_branch_pnl, historical_months, includes_november_andheri_totals
 from src.pnl_excel import export_pnl_rows
 from src.payment_access_v2 import PENDING_PAYMENT_USERS
 from src.records_store_v39 import RequestStore
@@ -2835,9 +2835,11 @@ def render_generate_reports():
             if row.get("report_scope") == "Expense"
         ], all_report_trips)
         months = {}
+        provisional_andheri = False
         if report_type == "P&L":
             if pnl_ownership_filter == "Both" and pnl_vehicle_filter == "All":
                 months = historical_months(secret("PNL_MONTHLY_ACTUALS"), start, end)
+                provisional_andheri = includes_november_andheri_totals(start, end)
             if pnl_ownership_filter in {"Own", "Outside"}:
                 expenses = [
                     row for row in expenses
@@ -2849,10 +2851,10 @@ def render_generate_reports():
                     if canonical_vehicle_number(row.get("vehicle_number")) == pnl_vehicle_filter
                 ]
             expenses = [{**row, "categories": unpack(row.get("dtr_data")).get("categories", {})} for row in expenses]
-            if not months:
+            if not months and not provisional_andheri:
                 expense_data = allocate_expenses_for_period(expenses, start, end)
                 expenses = expense_data
-        if report_type == 'P&L' and not months:
+        if report_type == 'P&L' and not months and not provisional_andheri:
             st.caption(f"{len(trips)} trip record(s) and {len(expenses)} direct expense record(s) selected.")
         with st.container(key='report_results'):
             if report_type == "DTR":
@@ -3030,13 +3032,20 @@ def render_generate_reports():
                                             complete_rtgs_download)
 
             else:
-                if months:
+                if months or provisional_andheri:
                     dated_trips = [{**row, "trip_date": as_date(row.get("trip_date"))} for row in trips]
                     pnl_rows = combined_branch_pnl(
                         months, start, end, dated_trips, expenses, pnl_reporting.branch_pnl_summary,
+                        provisional_andheri=provisional_andheri,
                     )
-                    imported = ", ".join(f"{first:%B %Y}" for first, _ in months)
-                    st.caption(f"Workbook totals applied for {imported}. Other selected dates use app entries.")
+                    if months:
+                        imported = ", ".join(f"{first:%B %Y}" for first, _ in months)
+                        caption = f"Workbook totals applied for {imported}."
+                        if not provisional_andheri:
+                            caption += " Other selected dates use app entries."
+                        st.caption(caption)
+                    if provisional_andheri:
+                        st.caption("Andheri includes provisional revenue and expense totals for November 2026. Andheri and overall profit are left blank.")
                 elif pnl_ownership_filter == "Both":
                     pnl_rows = pnl_reporting.branch_pnl_summary(trips, expense_data)
                 elif pnl_ownership_filter == "Vehicle No. Wise":

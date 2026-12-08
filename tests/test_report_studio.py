@@ -21,6 +21,7 @@ def report_source(db_path):
     prefix='''
 import datetime as dt
 from contextlib import nullcontext
+from functools import partial
 import hashlib,json,re
 from numbers import Number
 import pandas as pd
@@ -59,6 +60,7 @@ def capture_export(frame,date):
     st.session_state['rtgs_export_frame']=frame.copy()
     return original_export(frame,date)
 cached_rtgs_excel=capture_export
+render_report_filters=partial(render_report_filters,today=dt.date(2026,11,30))
 render_generate_reports()
 '''
     return prefix+ast.unparse(ast.Module(body=nodes,type_ignores=[]))+setup
@@ -173,3 +175,43 @@ def test_combined_pnl_includes_monthly_actuals_and_live_dates(tmp_path):
     table = next(item.value for item in app.markdown if '<th>Profit</th>' in item.value)
     assert "Wada" in table
     assert "3,700.00" in table
+
+
+def test_november_andheri_totals_are_used_on_screen_and_in_excel(tmp_path):
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    source = report_source(tmp_path / "november.db").replace(
+        "\nrender_generate_reports()\n",
+        """
+original_pnl_export = cached_pnl_excel
+def capture_pnl_export(*args):
+    workbook = original_pnl_export(*args)
+    st.session_state['pnl_workbook'] = workbook
+    return workbook
+cached_pnl_excel = capture_pnl_export
+render_generate_reports()""",
+    )
+    app = AppTest.from_string(source).run()
+    app.get("button_group")[0].set_value(["P&L"])
+    run(app)
+    app.date_input(key="report_from_v2").set_value(dt.date(2026, 11, 1))
+    app.date_input(key="report_to_v2").set_value(dt.date(2026, 11, 30))
+    apply(app, "P&L")
+
+    table = next(item.value for item in app.markdown if "<th>Profit</th>" in item.value)
+    for value in ("Andheri", "40,00,000.00", "37,13,668.00"):
+        assert value in table
+    sheet = load_workbook(BytesIO(app.session_state["pnl_workbook"]))["P&L"]
+    header, *data = sheet.iter_rows(min_row=3, values_only=True)
+    rows = {row[0]: dict(zip(header, row)) for row in data}
+    andheri = rows["Andheri"]
+    assert {key: value for key, value in andheri.items() if value is not None} == {
+        "Branch": "Andheri", "Total Revenue": 4_000_000, "Expense": 3_713_668,
+    }
+    assert rows["Total"]["Total Revenue"] == 4_003_000
+    assert rows["Total"]["Profit"] is None
+
+    app.date_input(key="report_to_v2").set_value(dt.date(2026, 11, 29))
+    apply(app, "P&L")
+    assert not any("40,00,000.00" in item.value for item in app.markdown)
