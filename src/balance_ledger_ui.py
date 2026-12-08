@@ -12,20 +12,27 @@ from .payment_settlement import obj,money,settlement_view
 from .balance_workspace import today,currency
 from .branch_names import canonical_branch
 from .operational_dates import OPERATIONS_START
-from .balance_bill import COLUMNS, MONEY, bill_trip
+from .balance_bill import MONEY, bill_trip
 
 _ledger=components.declare_component('oneshot_balance_ledger',path=str(Path(__file__).with_name('balance_ledger_component')))
 COMPACT_LEDGER_USERS={'Sid','Nikhat','Ajit'}
+LEDGER_COLUMNS = (
+    'Date', 'Vehicle No.', 'MT', 'From – To', 'Location', 'Freight Amt.',
+    'Cash Adv.', 'RTGS Adv.', 'UPI Adv.', 'Diesel Qty', 'Diesel Adv.',
+    'Net Adv.', 'Balance Amt.', 'LR Status',
+)
 
 
 def row_payload(row):
     profile=obj(row.get('rtgs_data'))
     trip = bill_trip(row, row['_outstanding'])
     trip['Balance Amt.'] = str(money(row['_outstanding']))
+    route = f"{trip['Plant']} → {trip['Location']}"
+    trip['From – To'] = route
     return {'id':row['request_number'],'invoice':trip['Invoice No.'] or row['request_number'],
-            'trip': {column: trip[column] for column in COLUMNS[1:]},
+            'lrNumber': trip['LR No.'], 'trip': {column: trip[column] for column in LEDGER_COLUMNS},
             'date':str(row['trip_date'])[:10],'branch':canonical_branch(row.get('branch')),'vehicle':row.get('vehicle_number') or '',
-            'route':f"{row.get('from_location') or ''} → {row.get('to_location') or ''}",
+            'route':route,
             'original':int(money(row['_payable'])*100),'upi':int(money(row.get('upi'))*100),'paid':int(money(row['_paid'])*100),
             'outstanding':int(money(row['_outstanding'])*100),'sendable':int(money(row['_sendable'])*100),
             'awaiting':int(money(row['_awaiting'])*100),'status':row['_settlement_status'],
@@ -136,7 +143,7 @@ def update_in_ledger(name,rows,queues,records,user,store,instance):
     payload=[row_payload(r) for r in rows]
     signature=hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
     response=st.session_state.get('ledger_response_'+instance)
-    result=_ledger(name=name,rows=payload,columns=COLUMNS[1:],numeric_columns=MONEY,
+    result=_ledger(name=name,rows=payload,columns=LEDGER_COLUMNS,numeric_columns=MONEY,
         show_history=user not in COMPACT_LEDGER_USERS,history=history,batches=batches,
         today=str(today()),start=min((str(r['trip_date'])[:10] for r in rows),default=str(OPERATIONS_START)),
         signature=signature,response=response,key='ledger_component_'+instance,default=None)

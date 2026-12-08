@@ -34,15 +34,14 @@ button:disabled { cursor: not-allowed; }
 .apply-filter svg { width: 17px; }
 .wrap { min-height: 86px; max-height: 382px; flex: 0 1 auto; border: 1px solid #dfe8fb; border-radius: 14px; overflow: auto; box-shadow: 0 3px 4px #2258c015; }
 table { width: 100%; border-spacing: 0; font-size: 12px; }
-.wrap table { min-width: 1320px; table-layout: fixed; }
+.wrap table { min-width: 1120px; table-layout: fixed; }
 th { position: sticky; top: 0; z-index: 1; background: #e4ecfb; text-align: left; line-height: 1.2; padding: 8px 9px; height: 45px; }
 td { padding: 7px 9px; height: 41px; background: #f8f9fc; }
 th, td { border-right: 1px solid #e0e8f9; border-bottom: 1px solid #e3eafa; }
 th:last-child, td:last-child { border-right: 0; }
 tr:last-child td { border-bottom: 0; }
 .check { width: 3.2%; text-align: center; }
-.wrap th:nth-child(8) { white-space: nowrap; }
-.wrap th:nth-child(n+10) { text-align: center; max-width: 90px; }
+.wrap th:nth-child(n+7) { text-align: center; }
 td { overflow-wrap: anywhere; }
 .amount, .lr-status { white-space: nowrap; }
 input[type=checkbox] { width: 17px; height: 17px; margin: 0; vertical-align: middle; accent-color: #0735fa; }
@@ -102,9 +101,9 @@ const send=(type,extra={})=>parent.postMessage({isStreamlitMessage:true,type,...
 function resize(){send('streamlit:setFrameHeight',{height:document.body.scrollHeight+12})}
 function emit(action,payload={}){if(busy)return;busy=true;send('streamlit:setComponentValue',{value:{action,nonce:crypto.randomUUID(),...payload},dataType:'json'});updateFooter()}
 function close(){try{let dialog=frameElement.closest('[role="dialog"]'),button=dialog.querySelector('button[aria-label="Close"]');if(button){button.click();return}}catch(e){}emit('close')}
-function visible(){return rows.filter(r=>(!remainingOnly||r.outstanding>0)&&(!filters.q||[r.invoice,r.id,r.vehicle,r.trip['LR No.'],r.route].join(' ').toLowerCase().includes(filters.q.toLowerCase()))&&(filters.branch==='All Branches'||r.branch===filters.branch)&&(filters.status==='All Statuses'||(r.status==='Partially Paid'?'Partially cleared':r.status)===filters.status)&&(!filters.from||r.date>=filters.from)&&(!filters.to||r.date<=filters.to))}
+function visible(){return rows.filter(r=>(!remainingOnly||r.outstanding>0)&&(!filters.q||[r.invoice,r.id,r.vehicle,r.lrNumber,r.route].join(' ').toLowerCase().includes(filters.q.toLowerCase()))&&(filters.branch==='All Branches'||r.branch===filters.branch)&&(filters.status==='All Statuses'||(r.status==='Partially Paid'?'Partially cleared':r.status)===filters.status)&&(!filters.from||r.date>=filters.from)&&(!filters.to||r.date<=filters.to))}
 // Keep the narrow advance columns proportional to the reference table.
-const columnWidths = [46, 87, 101, 56, 70, 108, 108, 116, 80, 91, 60, 62, 60, 64, 63, 67, 92, 107];
+const columnWidths = [46, 87, 101, 56, 200, 100, 91, 70, 72, 70, 70, 70, 76, 92, 107];
 const totalColumnWidth = columnWidths.reduce((sum, width) => sum + width, 0);
 const tripColumns = columnWidths.map(width => `<col style="width:${100 * width / totalColumnWidth}%">`).join('');
 const amountFormat = new Intl.NumberFormat('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
