@@ -200,17 +200,17 @@ render_generate_reports()""",
     apply(app, "P&L")
 
     table = next(item.value for item in app.markdown if "<th>Profit</th>" in item.value)
-    for value in ("Andheri", "40,00,000.00", "37,13,668.00"):
+    for value in ("Andheri", "40,00,000.00", "37,13,668.00", "2,86,332.00"):
         assert value in table
     sheet = load_workbook(BytesIO(app.session_state["pnl_workbook"]))["P&L"]
     header, *data = sheet.iter_rows(min_row=3, values_only=True)
     rows = {row[0]: dict(zip(header, row)) for row in data}
     andheri = rows["Andheri"]
     assert {key: value for key, value in andheri.items() if value is not None} == {
-        "Branch": "Andheri", "Total Revenue": 4_000_000, "Expense": 3_713_668,
+        "Branch": "Andheri", "Total Revenue": 4_000_000, "Expense": 3_713_668, "Profit": 286_332,
     }
     assert rows["Total"]["Total Revenue"] == 4_003_000
-    assert rows["Total"]["Profit"] is None
+    assert rows["Total"]["Profit"] == rows["Total"]["Total Revenue"] - rows["Total"]["Expense"]
 
     app.date_input(key="report_to_v2").set_value(dt.date(2026, 11, 29))
     apply(app, "P&L")

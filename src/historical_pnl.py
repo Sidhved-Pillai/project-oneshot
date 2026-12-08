@@ -58,9 +58,10 @@ def combined_branch_pnl(months, start, end, trips, expenses, live_summary, *, pr
         if monthly_rows is None:
             monthly_rows = live_rows(first, last)
         if provisional_andheri and (first, last) == NOVEMBER_2026:
+            andheri = NOVEMBER_ANDHERI_TOTALS
             monthly_rows = [
-                row for row in monthly_rows if row["Branch"] != NOVEMBER_ANDHERI_TOTALS["Branch"]
-            ] + [NOVEMBER_ANDHERI_TOTALS]
+                row for row in monthly_rows if row["Branch"] != andheri["Branch"]
+            ] + [{**andheri, "Profit": andheri["Total Revenue"] - andheri["Expense"]}]
         rows.extend(monthly_rows)
         cursor = last + dt.timedelta(days=1)
     rows.extend(live_rows(cursor, end))
@@ -78,9 +79,6 @@ def combined_branch_pnl(months, start, end, trips, expenses, live_summary, *, pr
 
     totals = {column: sum((amounts.get(column, Decimal(0)) for amounts in by_branch.values()))
               for column in columns}
-    if provisional_andheri:
-        by_branch[NOVEMBER_ANDHERI_TOTALS["Branch"]].pop("Profit", None)
-        totals.pop("Profit")
     return [
         {"Branch": branch, **{column: float(amounts[column]) if column in amounts else "" for column in columns}}
         for branch, amounts in [*by_branch.items(), ("Total", totals)]

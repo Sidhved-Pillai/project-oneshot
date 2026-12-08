@@ -3045,7 +3045,7 @@ def render_generate_reports():
                             caption += " Other selected dates use app entries."
                         st.caption(caption)
                     if provisional_andheri:
-                        st.caption("Andheri includes provisional revenue and expense totals for November 2026. Andheri and overall profit are left blank.")
+                        st.caption("Andheri and overall profit include the provisional November 2026 revenue and expense figures.")
                 elif pnl_ownership_filter == "Both":
                     pnl_rows = pnl_reporting.branch_pnl_summary(trips, expense_data)
                 elif pnl_ownership_filter == "Vehicle No. Wise":
