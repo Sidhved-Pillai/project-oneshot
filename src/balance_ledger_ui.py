@@ -12,16 +12,18 @@ from .payment_settlement import obj,money,settlement_view
 from .balance_workspace import today,currency
 from .branch_names import canonical_branch
 from .operational_dates import OPERATIONS_START
-from .invoice_display import dtr_invoice_text
+from .balance_bill import COLUMNS, MONEY, bill_trip
 
 _ledger=components.declare_component('oneshot_balance_ledger',path=str(Path(__file__).with_name('balance_ledger_component')))
-_ledger_sid=components.declare_component('oneshot_balance_ledger_sid',path=str(Path(__file__).with_name('balance_ledger_component_sid')))
 COMPACT_LEDGER_USERS={'Sid','Nikhat','Ajit'}
 
 
 def row_payload(row):
     profile=obj(row.get('rtgs_data'))
-    return {'id':row['request_number'],'invoice':dtr_invoice_text(obj(row.get('dtr_data')).get('Invoice No.') or row.get('invoice_number')) or row['request_number'],
+    trip = bill_trip(row, row['_outstanding'])
+    trip['Balance Amt.'] = str(money(row['_outstanding']))
+    return {'id':row['request_number'],'invoice':trip['Invoice No.'] or row['request_number'],
+            'trip': {column: trip[column] for column in COLUMNS[1:]},
             'date':str(row['trip_date'])[:10],'branch':canonical_branch(row.get('branch')),'vehicle':row.get('vehicle_number') or '',
             'route':f"{row.get('from_location') or ''} → {row.get('to_location') or ''}",
             'original':int(money(row['_payable'])*100),'upi':int(money(row.get('upi'))*100),'paid':int(money(row['_paid'])*100),
@@ -123,19 +125,19 @@ def ledger_action(store,user,action,rows,records,queues,token):
 def update_in_ledger(name,rows,queues,records,user,store,instance):
     # The component owns only draft UI state; every committed amount is rechecked by the store.
     st.markdown('''<style>
-    [data-testid="stDialog"]:has(.ledger-popup-marker) [role="dialog"]{width:98vw!important;max-width:98vw!important;height:94dvh!important;max-height:94dvh!important;overflow:hidden!important;background:linear-gradient(125deg,#fff,#f8fbff)!important;border-radius:22px!important;padding:12px!important}
+    [data-testid="stDialog"]:has(.ledger-popup-marker) [role="dialog"]{width:98vw!important;max-width:98vw!important;height:92dvh!important;max-height:92dvh!important;overflow:hidden!important;background:#f8f9fc!important;border-radius:22px!important;padding:12px!important}
     [data-testid="stDialog"]:has(.ledger-popup-marker) [role="dialog"]>div:first-child{display:none!important}
     [data-testid="stDialog"]:has(.ledger-popup-marker) [role="dialog"] button[aria-label="Close"]{visibility:hidden!important}
     [data-testid="stDialog"]:has(.ledger-popup-marker) [role="dialog"]>div:last-child{padding:8px 10px!important}
-    [data-testid="stDialog"]:has(.ledger-popup-marker) iframe{width:100%!important;height:calc(94dvh - 48px)!important;border:0!important}
+    [data-testid="stDialog"]:has(.ledger-popup-marker) iframe{width:100%!important;height:calc(92dvh - 48px)!important;border:0!important}
     [data-testid="stDialog"]:has(.ledger-popup-marker) [data-testid="stVerticalBlock"]{gap:0!important}
     </style><span class="ledger-popup-marker"></span>''',unsafe_allow_html=True)
     history,batches=history_payload(rows,queues,records)
     payload=[row_payload(r) for r in rows]
     signature=hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
     response=st.session_state.get('ledger_response_'+instance)
-    component=_ledger_sid if user in COMPACT_LEDGER_USERS else _ledger
-    result=component(name=name,rows=payload,history=history,batches=batches,
+    result=_ledger(name=name,rows=payload,columns=COLUMNS[1:],numeric_columns=MONEY,
+        show_history=user not in COMPACT_LEDGER_USERS,history=history,batches=batches,
         today=str(today()),start=min((str(r['trip_date'])[:10] for r in rows),default=str(OPERATIONS_START)),
         signature=signature,response=response,key='ledger_component_'+instance,default=None)
     if not isinstance(result,dict):return
