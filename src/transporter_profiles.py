@@ -1,12 +1,60 @@
 from .vehicle_normalization import canonical_vehicle_number
 
 
+# Approved transporter identities. Match complete names after folding case and spaces.
+TRANSPORTER_ALIASES = {
+    "Arman Sahid Bhagwan": ("Arman shahid",),
+    "Brothers Roadlines and Enterprises": ("Brothers",),
+    "Dipali Satish Gawade": (),
+    "Jaymalhar Roadlines": ("Jay Malhar Roadlines",),
+    "Jimmy Roadlines": (),
+    "M P Gujarat Roadways": ("MP GUJARAT ROAAWAYS", "MP gujrat roadways"),
+    "Manoj Yadav": (),
+    "Marwad Freight Carrier": ("MARWAD FREIGHT", "Marwad fright carrier"),
+    "Mohammad Tosif Ansari": ("Mohammad Tosif",),
+    "Mohit Murlidhar Patil": (),
+    "Nandu Maruti Gadekar": (),
+    "Shabbir Suleman Shaikh": ("Shabbir Shuleman shaikh",),
+    "Shree Ganpati Trailer Service": ("SRI GANPATI TRAILOR BRD",),
+    "Shruti Yuvraj Kadam": ("Shruti",),
+    "Sunny Transport": ("Sunny",),
+    "Togare Suraj Namdev": ("Tohare suraj Namdev",),
+    "Ubiquity Transtech Pvt Ltd": ("LUBILITY TRANSTECH PRIVATE LIMITED", "Ubiquity", "Ubiquity Transtech Private Limited"),
+    "Vikas Roadlines": ("Vikash Road lines", "VIKASH ROADLINES"),
+    "Amol Vikas Gaikwad": ("Amol vikash gaikwad",),
+    "Anand Shamrao Doiphode": ("Anand Shamrao Dooiphode",),
+    "Dhole Transport Co": ("Dhole Transport",),
+    "Dilip Bhimrao Jaybhay": ("Dilip bhimrao",),
+    "Kamla Road Carrier": ("KAMLA ROADLINES",),
+    "Lakshya Trailor Service": (),
+    "Navnath Shivaji Gaikwad": ("Navnath shuvaji Gaikwad",),
+    "Pawar Transport Service": ("Pawar Transport",),
+    "Rajesh Roadways": (),
+    "Sachin Suresh Chaughale": ("Sachin suresh chaungle",),
+    "Shri Balaji Logistics": (),
+    "Surekha Laxman Jadhav": (),
+    "Suresh Kumar Jaiswal": ("Suresh kumar jayswal",),
+    "Vicky Balu Botre": ("Vicky Bhalu Botre",),
+    "Vikas Namdev Shelke": ("Vikash Namdev shelke",),
+    "Vishnu Logistics": ("VISHNU LOGISTIC",),
+    "Dhondiram Baburao Bajari": ("Arman enterprises",),
+    "Jay Bhagwan Enterprises Pvt Ltd": ("Jay Bhawani Tours and Travells",),
+    "Arti Umesh Pawar": ("Umesh Pawar",),
+}
+
+TRANSPORTER_NAMES_PENDING_REVIEW = ("Bala Ji Logistic", "Tanuja Vijay Nimble")
+_MASTER_BY_ALIAS = {
+    name.casefold(): master
+    for master, aliases in TRANSPORTER_ALIASES.items()
+    for name in (master, *aliases)
+}
+
+
 def canonical_transporter_name(value, created_by=""):
-    """Discard the invalid one-letter placeholder from imported records."""
-    original = " ".join(str(value or "").split()).strip()
+    original = " ".join(str(value or "").split())
     if original.casefold() == "a":
         return ""
-    return original
+    return _MASTER_BY_ALIAS.get(original.casefold(), original)
 
 
 VIJAY_TRANSPORTER_PROFILES = {

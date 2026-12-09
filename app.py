@@ -2962,7 +2962,7 @@ def render_generate_reports():
                         "Record": request_label(row) + (" · Billtee Payment" if row.get("_billtee_payment") else " · UPI Payment" if row.get("_upi_payment") else " · Balance Payment" if row.get("_balance_payment") else " · Advance"),
                         "Date": f"{as_date(row.get('trip_date')):%d/%m/%y}",
                         "Branch": clean_text(row.get('branch')),
-                        "Transporter Name": clean_text(row.get('transporter_name')),
+                        "Transporter Name": canonical_transporter_name(row.get('transporter_name')),
                         "Vehicle No.": clean_text(row.get('vehicle_number')),
                         "Invoice No.": dtr_invoice_text(row.get("invoice_number")),
                         "Beneficiary": clean_text(row.get("beneficiary_name")),

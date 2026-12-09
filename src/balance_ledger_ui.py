@@ -188,7 +188,7 @@ def ledger_bill_preview(name, rows, user):
 
 
 def render_balance_cards(user,trips,upi_requests,store,snapshot=None,load_bills=None):
-    from .pending_payments import render_payment_styles,payment_groups,transporter_key,view_balance_bills
+    from .pending_payments import render_payment_styles,payment_groups,transporter_key,ledger_transporter_key,view_balance_bills
     render_payment_styles()
     st.markdown('''<style>
     .pp-intro{display:none!important}
@@ -210,7 +210,7 @@ def render_balance_cards(user,trips,upi_requests,store,snapshot=None,load_bills=
     </style>''',unsafe_allow_html=True)
     if st.session_state.get('pending_payment_notice'):st.success(st.session_state.pop('pending_payment_notice'))
     rows,queues,records=snapshot if snapshot is not None else store.settlement_snapshot(user)
-    groups=payment_groups([{**r,'balance_amount':float(r['_payable'])} for r in rows],'balance',{}, {})
+    groups=payment_groups([{**r,'balance_amount':float(r['_payable'])} for r in rows],'balance',{}, {},consolidate_aliases=True)
     with st.container(key='ledger_filters'),st.form('ledger_filter_form',border=False):
         search_col,branch_col,sort_col,a,b,apply_col=st.columns([2.1,1.3,1.6,1.25,1.25,.9],vertical_alignment='bottom')
         search=search_col.text_input('Search transporter',placeholder='Search transporter…',label_visibility='collapsed',key='ledger_search')
@@ -245,8 +245,8 @@ def render_balance_cards(user,trips,upi_requests,store,snapshot=None,load_bills=
             identity,amount,print_col,update_col=st.columns([4,2.1,1.45,1.9],gap='small',vertical_alignment='center')
             identity.markdown(f'<div class="pp-identity"><div class="pp-avatar">{html.escape(name[:1].upper())}</div><div><div class="pp-name">{html.escape(name)}</div><div class="pp-meta">{len(matching)} trips · Last entry: {last:%d %b %Y}</div></div></div>',unsafe_allow_html=True)
             amount.markdown(f'<div class="pp-total"><span>Total Balance Amount</span><strong>{currency(total)}</strong></div>',unsafe_allow_html=True)
-            aliases={transporter_key(name),*(transporter_key(i.get('search_name','')) for i in group)}
-            matching_bills=[bill for bill in bills if transporter_key(bill['transporter_name']) in aliases]
+            aliases={ledger_transporter_key(name),*(ledger_transporter_key(i.get('search_name','')) for i in group)}
+            matching_bills=[bill for bill in bills if ledger_transporter_key(bill['transporter_name']) in aliases]
             with print_col,st.container(key='ledger_print_'+key):
                 if st.button('Print Bill', icon=':material/print:', use_container_width=True,
                              key='ledger_print_button_'+key):

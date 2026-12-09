@@ -206,7 +206,7 @@ def render_balance_workspace(user,store):
     if start>end: st.error('Choose an end date on or after the start date.');return
     filtered=[r for r in rows if start<=r['trip_date']<=end and (branch=='All Branches' or canonical_branch(r.get('branch'))==branch)]
     # Group on original payable, not outstanding, so cleared trips remain available in history.
-    groups=payment_groups([{**r,'balance_amount':float(r['_payable'])} for r in filtered],'balance',{}, {})
+    groups=payment_groups([{**r,'balance_amount':float(r['_payable'])} for r in filtered],'balance',{}, {},consolidate_aliases=True)
     total=sum(r['_outstanding'] for r in filtered);awaiting=sum(r['_awaiting'] for r in filtered)
     numbers={r['request_number'] for r in filtered}
     sent_queues=[q for q in queues if obj(q['rtgs_data']).get('_source_request_number',q['request_number']) in numbers]
@@ -278,8 +278,8 @@ def render_balance_workspace(user,store):
         with tabs[1]: history_contents(group_rows,queues,records,user,store,'main_'+selected)
         with tabs[2]:
             bills=store.list_balance_bills(user)
-            from .pending_payments import transporter_key
-            matching=[bill for bill in bills if transporter_key(bill['transporter_name'])==transporter_key(name)]
+            from .pending_payments import ledger_transporter_key
+            matching=[bill for bill in bills if ledger_transporter_key(bill['transporter_name'])==ledger_transporter_key(name)]
             if st.button('Print Bill',icon=':material/print:',disabled=not matching,key='bw_print'): view_balance_bills(matching,store,user)
         if open_match: match_payment(name,[r for r in group_rows if r['_outstanding']>0],user,store,'PAY-'+uuid.uuid4().hex)
         elif open_history: payment_history(name,group_rows,queues,records,user,store)

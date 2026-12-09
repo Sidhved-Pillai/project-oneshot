@@ -21,12 +21,23 @@ from .reimbursement_owner import reimbursement_owner
 from .payment_access import PENDING_PAYMENT_USERS
 from .dtr_dates import parse_dtr_date
 from .operational_dates import OPERATIONS_START
+from .transporter_profiles import (TRANSPORTER_ALIASES, TRANSPORTER_NAMES_PENDING_REVIEW,
+                                   canonical_transporter_name)
 
 
 def transporter_key(name):
     words = re.sub(r'\b(?:shree|shri+|sri)\b', 'shree', str(name or '').casefold())
     value = re.sub(r'[^a-z0-9]', '', words)
     return value.replace('vikash', 'vikas')
+
+
+def ledger_transporter_key(name):
+    return transporter_key(canonical_transporter_name(name))
+
+
+_EXACT_TRANSPORTER_KEYS = {
+    transporter_key(name) for name in (*TRANSPORTER_ALIASES, *TRANSPORTER_NAMES_PENDING_REVIEW)
+}
 
 
 def bank_ready(item):
@@ -67,7 +78,7 @@ def sync_group_selection(selected_key, toggle_key, editor_key, request_numbers):
     st.session_state[toggle_key] = bool(request_numbers) and all(number in selected for number in request_numbers)
 
 
-def payment_groups(trips, kind, requests, profiles):
+def payment_groups(trips, kind, requests, profiles, *, consolidate_aliases=False):
     groups = defaultdict(list)
     for trip in trips:
         if trip.get('report_scope') == 'Expense' or trip.get('is_archived') or trip.get('status') == 'Cancelled':
@@ -78,7 +89,12 @@ def payment_groups(trips, kind, requests, profiles):
                 continue
             value = amount(trip.get('balance_amount'))
             profile = data(trip.get('rtgs_data'))
-            name = str(trip.get('_pending_transporter_name') or trip.get('transporter_name') or raw.get('Transporter Name') or 'Transporter not specified').strip()
+            saved_name = str(trip.get('transporter_name') or raw.get('Transporter Name') or '')
+            name = str(trip.get('_pending_transporter_name') or saved_name).strip()
+            if consolidate_aliases:
+                canonical_name = canonical_transporter_name(saved_name)
+                name = canonical_name if canonical_name in TRANSPORTER_ALIASES else canonical_transporter_name(name)
+            name = name or 'Transporter not specified'
             owner = ''
             profile = {**profile, 'BNF_NAME':profile.get('BNF_NAME') or trip.get('beneficiary_name','')}
         else:
@@ -86,13 +102,15 @@ def payment_groups(trips, kind, requests, profiles):
             owner = reimbursement_owner(trip)
             profile = profiles.get(owner, {})
             name = owner or 'Payer not specified'
+            saved_name = name
         if value <= 0:
             continue
         payment = requests.get(trip.get('request_number'))
         status = 'RTGS Done' if payment and payment.get('rtgs_done') else 'Sent to RTGS' if payment else 'Pending'
         # Keep different beneficiary accounts separate even when transporter names match.
         key = (name.casefold(), owner, *(str(profile.get(field) or '').strip() for field in ('BNF_NAME','BENE_ACC_NO','BENE_IFSC')))
-        groups[key].append({'trip':trip, 'name':name, 'profile':profile, 'amount':value, 'status':status})
+        groups[key].append({'trip':trip, 'name':name, 'profile':profile, 'amount':value, 'status':status,
+                            'search_name':saved_name})
     if kind != 'balance':
         return list(groups.values())
     def bank_accounts(items):
@@ -102,6 +120,9 @@ def payment_groups(trips, kind, requests, profiles):
             for item in items if item['profile'].get('BENE_ACC_NO') and item['profile'].get('BENE_IFSC')
         }
 
+    exact_keys = _EXACT_TRANSPORTER_KEYS if consolidate_aliases else {
+        transporter_key(name) for name in TRANSPORTER_NAMES_PENDING_REVIEW
+    }
     combined = []
     candidates = defaultdict(list)
     keyed_groups = ((transporter_key(group[0]['name']), group) for group in groups.values())
@@ -113,7 +134,7 @@ def payment_groups(trips, kind, requests, profiles):
             if key == other:
                 matches.append((known, known_accounts))
                 continue
-            if len(key) < 8:
+            if len(key) < 8 or key in exact_keys or other in exact_keys:
                 continue
             if accounts & known_accounts:
                 threshold = .72
@@ -132,14 +153,13 @@ def payment_groups(trips, kind, requests, profiles):
             known = list(group)
             combined.append(known)
             candidates[digits].append((key, known, accounts))
-    # Display a stable, commonly used spelling, without changing saved bank profiles.
+    # Prefer an approved master name, then the most common spelling.
     for group in combined:
         counts = defaultdict(int)
         for item in group:
             counts[item['name']] += 1
-        name = max(counts,key=lambda n:(counts[n],len(n),n))
+        name = max(counts, key=lambda n: (consolidate_aliases and n in TRANSPORTER_ALIASES, counts[n], len(n), n))
         for item in group:
-            item['search_name'] = item['name']
             item['name'] = name
     return combined
 
@@ -410,9 +430,9 @@ def render_legacy_pending_payments(user, trips, balance_requests, upi_requests, 
                 figure.markdown(f'<div class="pp-missing">{missing_count} trips need {html.escape(", ".join(missing))}</div>', unsafe_allow_html=True)
             if kind == 'balance':
                 def matches_bill(bill):
-                    source = transporter_key(bill['transporter_name'])
-                    target = transporter_key(first['name'])
-                    return source == target or (len(source) >= 8 and re.findall(r'\d+',source) == re.findall(r'\d+',target)
+                    source = ledger_transporter_key(bill['transporter_name'])
+                    target = ledger_transporter_key(first['name'])
+                    return source == target or (len(source) >= 8 and not {source, target} & _EXACT_TRANSPORTER_KEYS and re.findall(r'\d+',source) == re.findall(r'\d+',target)
                         and abs(len(source)-len(target)) <= max(len(source),len(target))*.06
                         and SequenceMatcher(None,source,target).ratio() >= .94)
                 matching_bills = [bill for bill in bills if matches_bill(bill)]

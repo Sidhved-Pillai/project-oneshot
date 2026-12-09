@@ -125,7 +125,7 @@ class SettlementStore:
                 return dict(existing) if clear_outstanding else False
             if set(rows)!=set(allocation): raise ValueError('A selected trip is unavailable. Refresh and review.')
             from .pending_payments import payment_groups
-            if len(payment_groups(list(rows.values()),'balance',{},{}))!=1: raise ValueError('Select trips from one transporter only.')
+            if len(payment_groups(list(rows.values()),'balance',{},{},consolidate_aliases=True))!=1: raise ValueError('Select trips from one transporter only.')
             queues_by_trip={}
             for q in sorted(queues,key=lambda q:(str(q['created_at']),q['request_number'])):
                 if queue_only and q['request_number'] not in queue_only: continue

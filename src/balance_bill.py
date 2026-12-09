@@ -12,6 +12,7 @@ from openpyxl.utils import get_column_letter
 
 from .invoice_display import dtr_invoice_text
 from .number_format import format_inr
+from .transporter_profiles import canonical_transporter_name
 
 
 COLUMNS = ['Sr. No.', 'Date', 'Vehicle No.', 'MT', 'Plant', 'LR No.', 'Invoice No.',
@@ -57,9 +58,14 @@ def bill_trip(row, queued_amount):
             'queued_amount':str(money(queued_amount)), 'LR Status':raw.get('LR Status','')}
 
 
+def bill_transporter_name(row):
+    name = row.get('transporter_name') or data(row.get('dtr_data')).get('Transporter Name')
+    return canonical_transporter_name(name) or row.get('beneficiary_name') or 'Transporter'
+
+
 def bill_group_key(row):
-    raw, profile = data(row.get('dtr_data')), data(row.get('rtgs_data'))
-    name = row.get('transporter_name') or raw.get('Transporter Name') or row.get('beneficiary_name') or 'Transporter'
+    profile = data(row.get('rtgs_data'))
+    name = bill_transporter_name(row)
     identity = re.sub(r'[^a-z0-9]', '', name.casefold()).replace('vikash','vikas')
     return (identity, str(profile.get('BNF_NAME') or row.get('beneficiary_name') or '').strip(),
             str(profile.get('BENE_ACC_NO') or '').strip(), str(profile.get('BENE_IFSC') or '').strip())
