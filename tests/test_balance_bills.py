@@ -138,3 +138,34 @@ render_balance_cards({user!r}, [], {{}}, store)
     assert {button.proto.label for button in app.get('download_button')} == {
         'Download Excel bill', 'Download printable bill',
     }
+
+
+def test_ledger_search_shows_only_transporter_master_cards_after_deploy(tmp_path):
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_string(f"""
+from src.pending_payments_v21 import RequestStore, render_pending_payments
+from tests.test_balance_bills import trip
+
+store = RequestStore({'sqlite:///' + str(tmp_path / 'transporters.db')!r})
+if not store.settlement_snapshot('Sid')[0]:
+    names = ['Sunny', 'Sunny Transport', 'Brothers', 'Brothers Roadlines And Enterprises',
+             'BROTHERS ROADLINES AND ENTERPRISES', 'Arman shahid', 'Arman Sahid Bhagwan',
+             'Arman enterprises']
+    for index, name in enumerate(names):
+        store.update(trip(store), {{'transporter_name': name, 'balance_amount': (index + 1) * 1000}})
+render_pending_payments('Sid', [], {{}}, {{}}, store)
+""").run()
+
+    for search, expected in (
+        ('sunny', {'Sunny Transport': '2 trips'}),
+        ('brother', {'Brothers Roadlines and Enterprises': '3 trips'}),
+        ('arman', {'Arman Sahid Bhagwan': '2 trips', 'Dhondiram Baburao Bajari': '1 trips'}),
+    ):
+        app.text_input(key='ledger_search').set_value(search)
+        next(button for button in app.button if button.label == 'Apply Filter').click().run()
+        assert not app.exception
+        cards = [element.value for element in app.markdown if '<div class="pp-name">' in element.value]
+        assert len(cards) == len(expected)
+        for name, trips in expected.items():
+            assert any(f'<div class="pp-name">{name}</div>' in card and trips in card for card in cards)
