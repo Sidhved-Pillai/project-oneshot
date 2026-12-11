@@ -6,6 +6,7 @@ from sqlalchemy import insert
 from src.request_store import RequestStore,balance_payments,balance_reconciliations
 from src.payment_settlement import settlement_view,profile_view,suggest_allocations,payment_records
 from src.balance_payments import balance_rtgs_rows
+from src.payment_access import PENDING_PAYMENT_USERS
 from tests.test_pending_payments import trip
 
 
@@ -234,10 +235,8 @@ def test_popup_actions_are_scoped_and_use_actual_payment_confirmation(tmp_path):
     with pytest.raises(ValueError):ledger_action(store,'Sid',{'action':'send','numbers':[other]},rows,records,queues,'bad')
     ledger_action(store,'Sid',{'action':'save','payments':{n:500},'paymentDate':'2026-11-10'},rows,records,queues,'payment')
     rows,queues,records=store.settlement_snapshot('Sid');rows=[r for r in rows if r['request_number']==n]
-    with pytest.raises(ValueError,match='temporarily unavailable'):
-        ledger_action(store,'Sid',{'action':'send','numbers':[n]},rows,records,queues,'blocked-send')
-    assert not store.list_balance_payments()
-    store.queue_settlement_rtgs('Sid',{n:1500},'queued')
+    assert ledger_action(store,'Sid',{'action':'send','numbers':[n]},rows,records,queues,'queued') == 1
+    assert current(store,n)['_outstanding'] == 1500
     rows,queues,records=store.settlement_snapshot('Sid');rows=[r for r in rows if r['request_number']==n]
     history,batches=history_payload(rows,queues,records)
     assert history[0]['amount']==50000 and batches[0]['rows'][0]['amount']==150000
@@ -285,3 +284,21 @@ def test_sid_ledger_cumulative_paid_and_rtgs_lock(tmp_path):
     assert current(store,n)['_outstanding']==1400
     with pytest.raises(ValueError):
         ledger_action(store,'Shyam',{'action':'send_amounts','amounts':{n:100}},[row],records,queues,'other-rtgs')
+
+
+@pytest.mark.parametrize('user', sorted(PENDING_PAYMENT_USERS))
+def test_ledger_queues_master_and_alias_without_marking_paid(tmp_path, user):
+    from src.balance_ledger_ui import ledger_action
+
+    store, first = setup(tmp_path)
+    store.update(first, {'transporter_name': 'Sunny'})
+    second = trip(store, transporter_name='Sunny Transport')
+    rows, queues, records = store.settlement_snapshot(user)
+    action = {'action': 'send', 'numbers': [first, second]}
+    assert ledger_action(store, user, action, rows, records, queues, 'sunny-batch') == 2
+    assert ledger_action(store, user, action, rows, records, queues, 'sunny-batch') == 0
+    for number in (first, second):
+        row = current(store, number)
+        assert (row['_paid'], row['_outstanding'], row['_awaiting'], row['_sendable']) == (0, 2000, 2000, 0)
+    with pytest.raises(ValueError, match='available balance changed'):
+        ledger_action(store, user, action, rows, records, queues, 'duplicate-batch')

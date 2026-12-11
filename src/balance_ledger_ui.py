@@ -66,7 +66,7 @@ def ledger_action(store,user,action,rows,records,queues,token):
     """Validate all browser selections against this transporter's server snapshot."""
     by_number={r['request_number']:r for r in rows}
     kind=action.get('action')
-    if kind in ('send','send_amounts'):
+    if kind == 'send_amounts':
         raise ValueError('Sending trips for RTGS is temporarily unavailable.')
     if kind=='clear_selected':
         numbers=action.get('numbers')
@@ -104,8 +104,11 @@ def ledger_action(store,user,action,rows,records,queues,token):
         except ValueError:raise ValueError('Choose the actual payment date.')
         return store.save_matched_payment(user,sum(allocations.values()),date,allocations,token,str(action.get('reference') or 'Ledger update'))
     if kind=='send':
-        numbers=action.get('numbers') or []
-        if not numbers or len(set(numbers))!=len(numbers) or not set(numbers)<=set(by_number): raise ValueError('Select valid trips to send.')
+        numbers = action.get('numbers')
+        if (not isinstance(numbers, list) or not numbers or
+                not all(isinstance(n, str) for n in numbers) or
+                len(set(numbers)) != len(numbers) or not set(numbers) <= set(by_number)):
+            raise ValueError('Select valid trips to send.')
         selected={n:{'amount':by_number[n]['_sendable'],'updated_at':by_number[n].get('updated_at')} for n in numbers}
         return store.queue_settlement_rtgs(user,selected,token)
     if kind=='reverse':

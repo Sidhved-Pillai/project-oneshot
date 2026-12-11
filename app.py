@@ -26,7 +26,7 @@ from src.access_control import PRIVATE_RECORD_USERS, FULL_DELETE_USERS, SELF_DEL
 from src.ai_intake_v6 import extract_intake, merge_same_trip_intake_rows, should_autofill_field
 from src.case_jar import bisleri_invoice_candidates, bisleri_invoice_quantities, case_jar_totals, is_bisleri_invoice
 from src.invoice_recovery_v4 import PRIORITY_FIELDS, scan_context, recover_entry_fields
-from src.pending_payments_v21 import RequestStore, render_pending_payments
+from src.pending_payments_v22 import RequestStore, render_pending_payments
 from src.business_memory import build_business_memory, recall
 from src.config import ROOT
 from src.entry_finance import advance_summary, diesel_expense
@@ -104,7 +104,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 hide_manage_app()
-STORE_INTERFACE_VERSION = 43
+STORE_INTERFACE_VERSION = 44
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
 NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]

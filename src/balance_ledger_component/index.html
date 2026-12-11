@@ -52,12 +52,16 @@ input[type=checkbox] { width: 17px; height: 17px; margin: 0; vertical-align: mid
 .badge.partial { background: #e6efff; color: #0757d8; }
 .empty { text-align: center; color: #566889; padding: 25px; }
 .footer { flex-shrink: 0; display: flex; align-items: flex-start; gap: 10px; margin-top: auto; border-top: 1px solid #e8eef9; padding-top: 20px; }
-.selection strong { display: block; margin-top: 4px; font-size: 19px; }
+.selection-line { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+#selection-count { font-size: 19px; }
+.selected-amount { display: inline-flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 12px; background: #e1e9ff; color: #101d61; font-weight: 700; }
+.selected-amount svg { width: 22px; color: #335fd5; }
 .spacer { flex: 1; }
 .footer button { height: 46px; padding: 0 16px; font-weight: 700; white-space: nowrap; }
 .footer button.save { border: 0; background: #e1f6e7; color: #006c19; }
 .footer button.save:disabled { background: #e6f2eb; color: #609b72; }
-.footer button.send { border: 0; background: #d7dfef; color: #435783; }
+.footer button.send { border: 0; background: #0735fa; color: white; }
+.footer button.send:disabled { background: #d7dfef; color: #435783; }
 .subtle, .note, .reference { color: #45577f; font-size: 12px; }
 .subtle { margin-top: 15px; }
 .notice { padding: 8px 12px; margin-bottom: 14px; border-radius: 8px; background: #fff0f1; color: #a02230; }
@@ -152,12 +156,38 @@ function render() {
         <label class="date-field"><span>Date To</span><input id="to" type="date" value="${esc(pendingFilters.to)}"></label>
         <button type="button" class="apply-filter" data-action="apply-filter"><svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M1 3h18l-7 8v6l-4-2v-4z"/></svg>Apply Filter</button></div>
         <div class="wrap"><table><colgroup>${tripColumns}</colgroup><thead><tr><th class="check"><input id="all" type="checkbox" aria-label="Select all filtered trips" ${shown.some(r=>r.outstanding>0)&&shown.every(r=>!r.outstanding||selected.has(r.id))?'checked':''}></th>${args.columns.map(column=>`<th scope="col">${esc(column)}</th>`).join('')}</tr></thead><tbody>${shown.map(row).join('')||`<tr><td colspan="${args.columns.length+1}" class="empty">No trips match these filters.</td></tr>`}</tbody></table></div>
-        <footer class="footer"><div class="selection"><strong id="selection-count">0 trips selected</strong><div class="subtle">Remaining reflects confirmed payments only. RTGS requests do not change it.</div>${historyNav()}</div><span class="spacer"></span><button data-action="close">Cancel</button><button id="save" class="save" data-action="save">✓ &nbsp;Mark Selected as cleared</button><button id="send" class="send" disabled title="RTGS sending is temporarily unavailable">➤ &nbsp;Send for RTGS</button></footer>`:`${historyNav()}${tab==='history'?historyHtml():batchesHtml()}`}</div>`;
+        <footer class="footer"><div class="selection"><div class="selection-line" aria-live="polite"><strong id="selection-count">0 trips selected</strong><div class="selected-amount" title="Outstanding balance for the selected trips"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="9" cy="8" rx="6" ry="3"/><path d="M3 8v9c0 4 12 4 12 0V8M3 12c0 4 12 4 12 0M10 5c2-4 11-3 11 0v8c0 2-3 3-6 3m0-7c3 0 6-1 6-3m-6 7c3 0 6-1 6-3"/></svg><span>Amount (Selected): <span id="selection-amount">₹0</span></span></div></div><div id="rtgs-detail" class="subtle" hidden></div><div class="subtle">Remaining reflects confirmed payments only. RTGS requests do not change it.</div>${historyNav()}</div><span class="spacer"></span><button data-action="close">Cancel</button><button id="save" class="save" data-action="save">✓ &nbsp;Mark Selected as cleared</button><button id="send" class="send" data-action="send" aria-describedby="rtgs-detail" disabled>➤ &nbsp;Send for RTGS</button></footer>`:`${historyNav()}${tab==='history'?historyHtml():batchesHtml()}`}</div>`;
     if (scroll && $('.wrap')) $('.wrap').scrollTo(scroll.scrollLeft, scroll.scrollTop);
     updateFooter();
     resize();
 }
-function updateFooter(){if(tab==='trips'){let selectedRows=rows.filter(r=>selected.has(r.id));$('#selection-count').textContent=`${selectedRows.length} trip${selectedRows.length===1?'':'s'} selected`;$('#save').disabled=busy||!selectedRows.some(r=>r.outstanding>0);if(busy)$('#save').textContent='Saving…'}if(busy)$$('button,input,select').forEach(control=>control.disabled=true)}
+function selectedTrips() {
+    return rows.filter(row => selected.has(row.id) && row.outstanding > 0);
+}
+
+function rtgsBlocker(trips) {
+    if (!trips.length) return 'Select trips to send for RTGS.';
+    if (trips.some(row => !row.bankReady)) return 'Each selected trip needs complete bank details.';
+    if (trips.some(row => row.sendable <= 0)) return 'Deselect trips with no balance available to send.';
+    return '';
+}
+
+function updateFooter() {
+    if (tab === 'trips') {
+        const trips = selectedTrips();
+        const outstanding = trips.reduce((total, row) => total + row.outstanding, 0);
+        const sendable = trips.reduce((total, row) => total + row.sendable, 0);
+        const blocker = rtgsBlocker(trips);
+        $('#selection-count').textContent = `${trips.length} trip${trips.length === 1 ? '' : 's'} selected`;
+        $('#selection-amount').textContent = money(outstanding);
+        $('#save').disabled = busy || !trips.length;
+        $('#send').disabled = busy || Boolean(blocker);
+        const detail = $('#rtgs-detail');
+        detail.textContent = blocker || `Available to send for RTGS: ${money(sendable)}`;
+        detail.hidden = !trips.length || (!blocker && sendable === outstanding);
+    }
+    if (busy) $$('button,input,select').forEach(control => control.disabled = true);
+}
 document.addEventListener('input',e=>{if(busy)return;let el=e.target;if(el.id==='search')pendingFilters.q=el.value;});
 document.addEventListener('change',e=>{if(busy){render();return}let el=e.target;if(el.dataset.select){el.checked?selected.add(el.dataset.select):selected.delete(el.dataset.select);updateFooter()}else if(el.id==='all'){visible().filter(r=>r.outstanding>0).forEach(r=>el.checked?selected.add(r.id):selected.delete(r.id));render()}else if(['branch','status','from','to'].includes(el.id)){pendingFilters[el.id]=el.value}});
 document.addEventListener('click',e=>{let el=e.target.closest('button');if(!el||busy)return;if(el.dataset.tab){tab=el.dataset.tab;notice='';render();return}if(el.dataset.action==='apply-filter'){
@@ -170,7 +200,11 @@ document.addEventListener('click',e=>{let el=e.target.closest('button');if(!el||
     notice='';
     render();
     return
-}if(el.dataset.action==='close'){close();return}if(el.dataset.action==='save'){emit('clear_selected',{numbers:rows.filter(r=>selected.has(r.id)&&r.outstanding>0).map(r=>r.id)})}if(el.dataset.reverse){const id=el.dataset.reverse;const reason=$$('[data-reason]').find(x=>x.dataset.reason===id)?.value.trim();if(!reason){notice='Enter a reason for the correction.';render();return}emit('reverse',{paymentId:id,reason});return}if(el.dataset.confirmBatch){const id=el.dataset.confirmBatch;const paid=$$('[data-confirm]').find(x=>x.dataset.confirm===id)?.checked;const date=$$('[data-batch-date]').find(x=>x.dataset.batchDate===id)?.value;if(!paid){notice='Confirm actual bank payment before recording it.';render();return}emit('confirm',{batchId:id,paymentDate:date,actuallyPaid:true})}});
+}if(el.dataset.action==='close'){close();return}if(el.dataset.action==='save'){emit('clear_selected',{numbers:rows.filter(r=>selected.has(r.id)&&r.outstanding>0).map(r=>r.id)})}if(el.dataset.action==='send'){
+    const trips = selectedTrips();
+    if (!rtgsBlocker(trips)) emit('send', {numbers: trips.map(row => row.id)});
+    return;
+}if(el.dataset.reverse){const id=el.dataset.reverse;const reason=$$('[data-reason]').find(x=>x.dataset.reason===id)?.value.trim();if(!reason){notice='Enter a reason for the correction.';render();return}emit('reverse',{paymentId:id,reason});return}if(el.dataset.confirmBatch){const id=el.dataset.confirmBatch;const paid=$$('[data-confirm]').find(x=>x.dataset.confirm===id)?.checked;const date=$$('[data-batch-date]').find(x=>x.dataset.batchDate===id)?.value;if(!paid){notice='Confirm actual bank payment before recording it.';render();return}emit('confirm',{batchId:id,paymentDate:date,actuallyPaid:true})}});
 window.addEventListener('message',e=>{if(e.data.type!=='streamlit:render')return;args={...args,...e.data.args};rows=args.rows||[];history=args.history||[];batches=args.batches||[];if(!lastSignature){
     filters.from=args.start;
     filters.to=args.today;

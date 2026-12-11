@@ -189,7 +189,7 @@ class SettlementStore:
             if any(obj(q['rtgs_data']).get('_settlement_batch')==token for q in queues): return 0
             if set(rows)!=set(selected): raise ValueError('A selected trip is unavailable.')
             from .pending_payments import payment_groups
-            if len(payment_groups(list(rows.values()),'balance',{},{}))!=1: raise ValueError('Select one transporter at a time.')
+            if len(payment_groups(list(rows.values()),'balance',{},{},consolidate_aliases=True))!=1: raise ValueError('Select one transporter at a time.')
             bill=[];queue_ids={}
             for n,expected in sorted(selected.items()):
                 row=rows[n]; available=money(row['_sendable'])
