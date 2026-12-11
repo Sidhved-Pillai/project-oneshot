@@ -4,6 +4,19 @@ import pandas as pd
 from openpyxl import load_workbook
 from src.invoice_display import dtr_invoice_text
 from src.invoice_numbers import invoice_identifier_tokens, user_invoice_duplicates
+
+
+def test_single_gst_prefix_invoice_uses_the_full_identifier_for_duplicates():
+    other_invoice = {'created_by': 'Shyam', 'invoice_number': 'GST/1438/26-27'}
+    matching_invoice = {
+        'created_by': 'Shyam',
+        'invoice_number': 'GST/1438/26-27 / gst / 1439 / 26-27, INV-104',
+    }
+    entered = 'GST/1439/26-27'
+    assert invoice_identifier_tokens(entered) == {'gst14392627'}
+    assert user_invoice_duplicates([other_invoice], 'Shyam', entered) == []
+    assert user_invoice_duplicates([other_invoice, matching_invoice], 'Shyam', entered) == [matching_invoice]
+    assert user_invoice_duplicates([matching_invoice], 'Shyam', 'GST/1439/27-28') == []
 from src.trip_dtr_report import export_operational_dtr
 
 

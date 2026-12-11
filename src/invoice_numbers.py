@@ -2,6 +2,12 @@ import json
 import re
 
 
+_GK_INVOICE_PATTERN = re.compile(
+    r"\bGST\s*/\s*(?:GST\s*/\s*)?\d+\s*/\s*\d{2}\s*-\s*\d{2}\b",
+    re.IGNORECASE,
+)
+
+
 def normalized_invoice_numbers(values):
     """Return distinct invoice identifiers in their supplied order."""
     result = []
@@ -21,8 +27,8 @@ def _identifier_parts(value):
     text = str(value or "")
     # Slashes inside GK's invoice format are part of ONE identifier, not
     # separators between invoices. Neither GST nor the financial year is an ID.
-    structured = re.findall(r"GST\s*/\s*GST\s*/\s*\d+\s*/\s*\d{2}\s*-\s*\d{2}", text, re.I)
-    text = re.sub(r"GST\s*/\s*GST\s*/\s*\d+\s*/\s*\d{2}\s*-\s*\d{2}", "", text, flags=re.I)
+    structured = _GK_INVOICE_PATTERN.findall(text)
+    text = _GK_INVOICE_PATTERN.sub("", text)
     return {re.sub(r"[^a-z0-9]", "", part.casefold()) for part in structured} | {
         re.sub(r"[^a-z0-9]", "", part.casefold())
         for part in re.split(r"\s*/\s*|[,;\n]+", text)

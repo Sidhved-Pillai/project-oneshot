@@ -34,7 +34,7 @@ from src.entry_state import (
     reconcile_trip_evidence, remember_trip_autofill, trip_field_values,
 )
 from src.expense_linking import link_expenses_to_trips
-from src.invoice_numbers_v4 import combined_invoice_number, normalized_invoice_numbers, reconcile_sequential_invoice_series, user_invoice_duplicates, verified_bisleri_invoice_numbers, invoice_identifier_tokens
+from src.invoice_numbers_v5 import combined_invoice_number, normalized_invoice_numbers, reconcile_sequential_invoice_series, user_invoice_duplicates, verified_bisleri_invoice_numbers, invoice_identifier_tokens
 from src.invoice_display import dtr_invoice_text
 from src.number_format import format_inr, indian_number
 from src.expense_periods import PERIOD_EXPENSE_CATEGORIES, allocate_expenses_for_period, expense_periods, normalize_period, serialize_period
