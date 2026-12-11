@@ -27,6 +27,6 @@ def test_duplicate_grid_only_edits_selection_and_shyam_has_no_cross_icon():
     component = Path('src/dashboard_duplicates_component/index.html').read_text()
     assert 'Original (Keep)' in component and 'type="checkbox"' in component
     assert 'records_delete_selection_' not in source
-    assert "stage_invoice_receipt(record['request_number'], received)" in source
+    assert "render_invoice_receipt(request_number, key, received, status_slot)" in source
     assert "received_undo_" not in source
     assert 'st-key-received_done_' in source

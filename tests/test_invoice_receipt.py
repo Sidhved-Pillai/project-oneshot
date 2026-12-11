@@ -112,3 +112,71 @@ def test_legacy_receipt_undo_uses_audit_snapshot(tmp_path):
     store.update(number,{'dtr_data':raw})
     assert store.mark_invoice_received(number,'Shyam',received=False)
     assert json.loads(store.get(number)['dtr_data']) == {'LR Status':'Pending','Received Date':'','other':'later edit'}
+
+
+def test_receipt_tick_saves_immediately_and_restores_checkbox_on_failure(tmp_path):
+    import ast
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    db_url = f"sqlite:///{tmp_path / 'tick.db'}"
+    store = RequestStore(db_url)
+    number = store.create({'created_by': 'Shyam', 'vehicle_number': 'TEST1', 'trip_date': dt.date(2026, 10, 26),
+                           'dtr_data': {'LR Status': 'Pending'}})
+    tree = ast.parse(Path('app.py').read_text())
+    controls = '\n'.join(ast.unparse(node) for node in tree.body
+                         if isinstance(node, ast.FunctionDef)
+                         and node.name in {'save_invoice_receipt', 'render_invoice_receipt'})
+    source = f"""
+import json
+import streamlit as st
+from sqlalchemy.exc import SQLAlchemyError
+from src.records_store_v18 import RequestStore
+
+current_user = 'Shyam'
+store = RequestStore({db_url!r})
+number = {number!r}
+{controls}
+
+def reject_save(*args, **kwargs):
+    raise SQLAlchemyError('Database unavailable')
+
+if st.session_state.get('reject_save'):
+    store.mark_invoice_received = reject_save
+
+@st.fragment
+def records():
+    received = json.loads(store.get(number)['dtr_data']).get('_hard_copy_received_by') == 'Shyam'
+    key = f'receipt_draft_{{number}}'
+    st.session_state[key] = received
+    status, action = st.columns(2)
+    with action:
+        render_invoice_receipt(number, key, received, status.empty())
+
+records()
+"""
+    app = AppTest.from_string(source).run()
+    assert not app.button
+    assert 'LR Pending' in app.markdown[0].value
+
+    app.checkbox[0].check().run()
+    assert not app.exception
+    assert json.loads(store.get(number)['dtr_data'])['LR Status'] == 'Received'
+    assert 'LR Received' in app.markdown[0].value
+    assert AppTest.from_string(source).run().checkbox[0].value
+
+    app.session_state['reject_save'] = True
+    app.run()
+    app.checkbox[0].uncheck().run()
+    assert not app.exception
+    assert app.checkbox[0].value
+    assert 'LR Received' in app.markdown[0].value
+    assert json.loads(store.get(number)['dtr_data'])['LR Status'] == 'Received'
+
+    app.session_state['reject_save'] = False
+    app.run()
+    app.checkbox[0].uncheck().run()
+    assert not app.exception
+    assert json.loads(store.get(number)['dtr_data'])['LR Status'] == 'Pending'
+    assert 'LR Pending' in app.markdown[0].value

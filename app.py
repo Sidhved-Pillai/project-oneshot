@@ -20,6 +20,7 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 from dotenv import load_dotenv
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.access_control import PRIVATE_RECORD_USERS, FULL_DELETE_USERS, SELF_DELETE_USERS, can_delete_record, can_view_record, can_view_trip_leaderboard
 from src.ai_intake_v6 import extract_intake, merge_same_trip_intake_rows, should_autofill_field
@@ -1643,6 +1644,7 @@ normalization_rows, balance_requests, upi_requests, dashboard_logs = store.dashb
     include_logs=current_user in SPECIAL_MEMBERS,
 )
 normalization_rows = project_vijay_records(normalization_rows)
+st.session_state.pop("_shyam_saved_receipts", None)
 if not st.session_state.get('_records_edit_request_number'):
     st.session_state.pop('_records_edited_rows', None)
 CUSTOM_COMPANIES = store.custom_company_names() if hasattr(store, 'custom_company_names') else []
@@ -2436,34 +2438,29 @@ def record_edit_control(record):
             st.warning('This record is no longer active. Refresh Records.')
 
 
-@st.fragment
-def stage_invoice_receipt(request_number, saved_received):
+def save_invoice_receipt(request_number, key, saved_received):
     if current_user != 'Shyam':
         return
-    pending = st.session_state.setdefault('shyam_pending_receipts', {})
-    key = f'receipt_draft_{request_number}'
-    st.session_state.setdefault(key, pending.get(request_number, saved_received))
-    marked = st.checkbox('✓', key=key)
-    if marked == saved_received:
-        pending.pop(request_number, None)
-    else:
-        pending[request_number] = marked
-
-
-def save_invoice_receipt_batch():
-    if current_user != 'Shyam':
-        return
-    pending = dict(st.session_state.get('shyam_pending_receipts', {}))
-    if not pending:
-        st.session_state['receipt_batch_notice'] = 'No receipt changes to save.'
-        return
+    receipts = st.session_state.setdefault('_shyam_saved_receipts', {})
+    received = st.session_state[key]
     try:
-        store.mark_invoice_receipts(pending, current_user)
-    except ValueError as exc:
-        st.session_state['receipt_batch_error'] = str(exc)
+        store.mark_invoice_received(request_number, current_user, received=received)
+    except (ValueError, SQLAlchemyError):
+        st.session_state[key] = receipts.get(request_number, saved_received)
+        st.toast('Could not update LR status. Refresh Records and try again.', icon='⚠️')
     else:
-        st.session_state['shyam_pending_receipts'] = {}
-        st.session_state['receipt_batch_notice'] = f'Saved {len(pending)} invoice receipt change(s).'
+        receipts[request_number] = received
+
+
+@st.fragment
+def render_invoice_receipt(request_number, key, saved_received, status_slot):
+    received = st.checkbox('✓', key=key, on_change=save_invoice_receipt,
+                           args=(request_number, key, saved_received))
+    status_slot.markdown(
+        '<span class="sr-status received">✓ LR Received</span>' if received
+        else '<span class="sr-status">◷ LR Pending</span>',
+        unsafe_allow_html=True,
+    )
 
 
 if current_user in {'Sid', 'Vinod', 'Nikhil'}:
@@ -2753,10 +2750,14 @@ def render_records():
                         record_edit_control(record)
                     can_delete_visible_record = current_user == "Ajit" or can_delete_record(current_user, record)
                     if current_user == 'Shyam' and not is_expense_record:
+                        request_number = record['request_number']
                         received = raw.get('_hard_copy_received_by') == 'Shyam'
-                        columns[9].markdown('<span class="sr-status received">✓ LR Received</span>' if received else '<span class="sr-status">◷ LR Pending</span>', unsafe_allow_html=True)
+                        key = f'receipt_draft_{request_number}'
+                        st.session_state[key] = st.session_state.get('_shyam_saved_receipts', {}).get(request_number, received)
+                        # Replace the same status element on each tick-only rerun.
+                        status_slot = columns[9].empty()
                         with actions['received']:
-                            stage_invoice_receipt(record['request_number'], received)
+                            render_invoice_receipt(request_number, key, received, status_slot)
                     elif current_user in {'Sid', 'Nikhil', 'Nikhat', 'Vijay', 'Ajit', 'Nitish', 'Gopal', 'Manish', 'Ashok'}:
                         lr_received = clean_text(raw.get('LR Status')).casefold() == 'received'
                         columns[9].markdown(
@@ -2765,13 +2766,6 @@ def render_records():
                         )
                     if can_delete_visible_record and actions['delete'].button("Delete", icon=":material/delete:", key=f"delete_record_{record['request_number']}", help="Delete record", use_container_width=True):
                         confirm_record_delete(record)
-            if current_user == 'Shyam':
-                st.button('Mark Selected Records as Invoice Received', icon=':material/description:', type='primary', key='save_invoice_receipt_batch',
-                          on_click=save_invoice_receipt_batch)
-                if notice := st.session_state.pop('receipt_batch_notice', None):
-                    st.success(notice)
-                if error := st.session_state.pop('receipt_batch_error', None):
-                    st.error(error)
 
 with records_tab:
     render_records()
