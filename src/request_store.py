@@ -238,14 +238,14 @@ from .payment_settlement import SettlementStore, metadata as settlement_metadata
 
 
 class RequestStore(SettlementStore):
-    def __init__(self, url=None):
+    def __init__(self, url=None, *, engine=None):
         url = url or database_url()
         if url.startswith("postgres://"):
             url = "postgresql+psycopg://" + url.removeprefix("postgres://")
         elif url.startswith("postgresql://"):
             url = "postgresql+psycopg://" + url.removeprefix("postgresql://")
         self.url = url
-        self.engine = create_engine(url, **engine_options(url))
+        self.engine = engine if engine is not None else create_engine(url, **engine_options(url))
         metadata.create_all(self.engine)
         settlement_metadata.create_all(self.engine)
         self._migrate_existing_database()

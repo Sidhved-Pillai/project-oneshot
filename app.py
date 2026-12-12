@@ -27,7 +27,8 @@ from src.ai_intake_v6 import extract_intake, merge_same_trip_intake_rows, should
 from src.case_jar import bisleri_invoice_candidates, bisleri_invoice_quantities, case_jar_totals, is_bisleri_invoice
 from src.invoice_recovery_v4 import PRIORITY_FIELDS, scan_context, recover_entry_fields
 from src.pending_payments_v22 import render_pending_payments
-from src.entry_duplicate_store import RequestStore
+from src.database_recovery_store import RequestStore, database_url
+from src.app_database import app_database_engine, app_database_url, load_database_snapshot, log_database_startup_failure
 from src.trip_notes_v2 import render_trip_note_control, trip_note_styles
 from src.business_memory import build_business_memory, recall
 from src.config import ROOT
@@ -109,7 +110,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 hide_manage_app()
-STORE_INTERFACE_VERSION = 47
+STORE_INTERFACE_VERSION = 48
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
 NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]
@@ -158,7 +159,7 @@ def secret(name):
 
 @st.cache_resource
 def get_store(url, interface_version):
-    result = RequestStore(url)
+    result = RequestStore(url, engine=app_database_engine(app_database_url(url or database_url())))
     result.legacy_year_repair = result.repair_legacy_years()
     result.saint_gobain_group_repair = result.repair_saint_gobain_groups()
     return result
@@ -1571,13 +1572,19 @@ render_mobile_resume_styles()
 if st.session_state.pop("welcome_pending", False):
     st.toast(f"Welcome {st.session_state['authenticated_user']}!", icon="👋")
 
+current_user = st.session_state.get("authenticated_user", "Unknown member")
 try:
-    store = get_store(secret("DATABASE_URL"), STORE_INTERFACE_VERSION)
+    store, snapshot, CUSTOM_COMPANIES = load_database_snapshot(
+        get_store, secret("DATABASE_URL"), STORE_INTERFACE_VERSION,
+        include_payments=current_user in BALANCE_PAYMENT_USERS or current_user in SPECIAL_MEMBERS,
+        include_logs=current_user in SPECIAL_MEMBERS,
+    )
 except Exception as exc:
-    st.error(f"Database connection failed: {exc}")
+    log_database_startup_failure(exc)
+    st.error('Oneshot could not connect to the database. Please try again shortly.')
+    st.button('Retry connection', key='retry_database_connection')
     st.stop()
 
-current_user = st.session_state.get("authenticated_user", "Unknown member")
 if current_user == 'Shyam':
     st.markdown('''<style>
     .stApp *, [data-testid="stDialog"] *{scrollbar-width:auto;scrollbar-color:#8b949e #e8edf2}
@@ -1589,15 +1596,11 @@ if current_user == 'Shyam':
     </style>''', unsafe_allow_html=True)
 if current_user == 'Sid' and store.legacy_year_repair.get('skipped'):
     st.warning('These older dates need manual review and were not changed: ' + ', '.join(store.legacy_year_repair['skipped']))
-normalization_rows, balance_requests, upi_requests, dashboard_logs = store.dashboard_snapshot(
-    include_payments=current_user in BALANCE_PAYMENT_USERS or current_user in SPECIAL_MEMBERS,
-    include_logs=current_user in SPECIAL_MEMBERS,
-)
+normalization_rows, balance_requests, upi_requests, dashboard_logs = snapshot
 normalization_rows = project_vijay_records(normalization_rows)
 st.session_state.pop("_shyam_saved_receipts", None)
 if not st.session_state.get('_records_edit_request_number'):
     st.session_state.pop('_records_edited_rows', None)
-CUSTOM_COMPANIES = store.custom_company_names() if hasattr(store, 'custom_company_names') else []
 historical_business_memory = cached_business_memory(normalization_rows)
 business_memory = historical_business_memory
 if current_user == "Ashok":
