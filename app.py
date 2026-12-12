@@ -13,7 +13,6 @@ import hmac
 import json
 import os
 import re
-import time
 from numbers import Number
 
 import pandas as pd
@@ -86,7 +85,8 @@ from src.report_scroll import latest_rows_scroll_script
 from src.dtr_review import render_dtr_review
 from src.dtr_dates import parse_dtr_date, dtr_editor_key
 from src.ashok_dates import parse_month_date
-from src.member_sessions import signing_key, issue_member_session, restore_member_session
+from src.member_sessions_v2 import signing_key, issue_member_session, restore_member_session, member_session_active
+from src.member_idle_ui import TOKEN_KEY, end_member_session, watch_member_idle
 from src.branch_names import canonical_branch as normalized_branch_name
 from src.batched_records_v11 import render_filters, filter_identifiers
 from src.operational_dates_v2 import OPERATIONS_START
@@ -555,62 +555,39 @@ def identify_member(value):
     return None
 
 
-def _ashok_session_key():
-    configured = clean_text(secret("SESSION_SIGNING_KEY"))
-    return (configured or MEMBER_CODE_HASHES["Ashok"]).encode()
-
-
-def issue_ashok_session_token(now=None):
-    """Create a signed login token so a reconnect does not log Ashok out."""
-    expires = int(now or time.time()) + (7 * 24 * 60 * 60)
-    payload = f"Ashok|{expires}".encode()
-    encoded = base64.urlsafe_b64encode(payload).decode().rstrip("=")
-    signature = hmac.new(_ashok_session_key(), encoded.encode(), hashlib.sha256).hexdigest()
-    return f"{encoded}.{signature}"
-
-
-def valid_ashok_session_token(token, now=None):
-    try:
-        encoded, supplied_signature = clean_text(token).split(".", 1)
-        expected_signature = hmac.new(
-            _ashok_session_key(), encoded.encode(), hashlib.sha256,
-        ).hexdigest()
-        if not hmac.compare_digest(supplied_signature, expected_signature):
-            return False
-        padding = "=" * (-len(encoded) % 4)
-        member, expires = base64.urlsafe_b64decode(encoded + padding).decode().split("|", 1)
-        return member == "Ashok" and int(expires) >= int(now or time.time())
-    except (TypeError, ValueError, UnicodeDecodeError):
-        return False
-
-
 def logout():
     """End this browser session and remove its reconnect credentials."""
-    st.query_params.pop('member_session', None)
-    st.query_params.pop('ashok_session', None)
-    st.session_state.clear()
-    st.session_state['_entry_draft_discard'] = True
+    end_member_session()
 
 
 def require_authentication():
-    if st.session_state.get("authenticated"):
-        return
     session_codes = {**MEMBER_CODE_HASHES, "Sid": SPECIAL_CODE_HASH.hex()}
-    member = restore_member_session(
-        st.query_params.get("member_session", ""),
-        signing_key(clean_text(secret("SESSION_SIGNING_KEY"))), session_codes,
-    )
+    key = signing_key(clean_text(secret("SESSION_SIGNING_KEY")))
+    if st.session_state.get("authenticated"):
+        token = st.session_state.get(TOKEN_KEY)
+        if token and member_session_active(token):
+            return
+        if token or st.query_params.get('member_session') or st.query_params.get('ashok_session'):
+            end_member_session(inactive=True)
+        else:
+            # An already-authenticated server session may predate the idle guard.
+            token = issue_member_session(st.session_state["authenticated_user"], key, session_codes)
+            st.session_state[TOKEN_KEY] = token
+            st.query_params["member_session"] = token
+            return
+
+    token = st.query_params.get("member_session", "")
+    member = restore_member_session(token, key, session_codes)
     if member:
         st.session_state["authenticated"] = True
         st.session_state["authenticated_user"] = member
         st.session_state["is_special_member"] = member in SPECIAL_MEMBERS
+        st.session_state[TOKEN_KEY] = token
         return
-    persistent_token = st.query_params.get("ashok_session", "")
-    if valid_ashok_session_token(persistent_token):
-        st.session_state["authenticated"] = True
-        st.session_state["authenticated_user"] = "Ashok"
-        st.session_state["is_special_member"] = False
-        return
+    if token or st.query_params.get('ashok_session'):
+        end_member_session(inactive=True)
+    if st.session_state.get('_idle_signed_out'):
+        st.info('Your session expired. Sign in again to continue.')
     st.markdown("""
     <style>
     [data-testid="stAppViewContainer"]{background:radial-gradient(circle at 50% 18%,rgba(41,151,255,.16),transparent 28rem),#f5f5f7}
@@ -634,9 +611,10 @@ def require_authentication():
             st.session_state["welcome_pending"] = True
             st.session_state.pop("special_access_code", None)
             st.query_params.pop("ashok_session", None)
-            st.query_params["member_session"] = issue_member_session(
-                member, signing_key(clean_text(secret("SESSION_SIGNING_KEY"))), session_codes,
-            )
+            token = issue_member_session(member, key, session_codes)
+            st.session_state[TOKEN_KEY] = token
+            st.session_state.pop('_idle_signed_out', None)
+            st.query_params["member_session"] = token
             st.rerun()
         st.error("Incorrect access code. Please try again.")
     st.stop()
@@ -1564,6 +1542,7 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
 
 
 require_authentication()
+watch_member_idle()
 # Sid has no entry forms to recover. A browser-component handshake must not
 # block his dashboard/reports (including after a reconnect or browser update).
 if st.session_state['authenticated_user'] != 'Sid':

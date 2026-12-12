@@ -18,16 +18,19 @@ def login_app():
 import streamlit as st
 import pandas as pd
 import hashlib, hmac
-from src.member_sessions import signing_key, issue_member_session, restore_member_session
+from src.member_sessions_v2 import signing_key, issue_member_session, restore_member_session, member_session_active
+from src.member_idle_ui import TOKEN_KEY, end_member_session, install_member_idle_guard
 secret = lambda name: None
-valid_ashok_session_token = lambda value: False
-issue_ashok_session_token = lambda: 'test-token'
 """ + "\n".join(ast.unparse(node) for node in selected) + """
 # Synthetic member code exercises the existing five-digit login path.
 MEMBER_CODE_HASHES['Nitish'] = hashlib.pbkdf2_hmac('sha256', b'54321', SPECIAL_CODE_SALT, 600_000).hex()
 require_authentication()
+install_member_idle_guard()
 st.success('Authenticated: ' + st.session_state['authenticated_user'])
 st.button('Logout', on_click=logout)
+def record_action():
+    st.session_state['recorded_action'] = True
+st.button('Record action', on_click=record_action)
 """
     return AppTest.from_string(source).run()
 
@@ -71,3 +74,45 @@ def test_logout_clears_authentication_drafts_and_reconnect_tokens():
     assert 'member_session' not in app.query_params
     assert 'ashok_session' not in app.query_params
     assert app.text_input[0].label == '4, 5 or 6-digit access code'
+
+
+def test_expired_session_is_rejected_before_app_callbacks(monkeypatch):
+    from src import member_sessions
+
+    clock = [10000]
+    monkeypatch.setattr(member_sessions, '_now', lambda now: clock[0] if now is None else now)
+    app = login_app()
+    app.text_input[0].set_value('1011')
+    app.button[0].click().run()
+    token = app.query_params['member_session']
+    app.session_state['unsaved_widget_state'] = 'draft'
+    clock[0] += 1200
+    next(button for button in app.button if button.label == 'Record action').click().run()
+    assert not app.exception
+    assert 'recorded_action' not in app.session_state
+    assert 'unsaved_widget_state' not in app.session_state
+    assert '_entry_draft_discard' not in app.session_state
+    assert 'member_session' not in app.query_params
+    assert 'session expired' in app.info[0].value
+
+    reopened = login_app()
+    reopened.query_params['member_session'] = token
+    reopened.run()
+    assert not reopened.exception
+    assert reopened.text_input and 'authenticated_user' not in reopened.session_state
+
+
+def test_idle_expiry_is_independent_and_reconnect_does_not_reset_it():
+    from src.member_sessions import (issue_member_session, member_session_active,
+                                     restore_member_session, revoke_member_session)
+    key, codes, member = b'test-key', {'Shyam': 'test-hash'}, 'Shyam'
+    first = issue_member_session(member, key, codes, now=100)
+    second = issue_member_session(member, key, codes, now=100)
+    assert first != second
+    assert restore_member_session(first, key, codes, now=1299) == member
+    assert member_session_active(second, activity=True, now=1299)
+    assert not member_session_active(first, activity=True, now=1300)
+    assert restore_member_session(first, key, codes, now=1300) is None
+    assert restore_member_session(second, key, codes, now=1300) == member
+    revoke_member_session(second)
+    assert restore_member_session(second, key, codes, now=1301) is None
