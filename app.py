@@ -27,8 +27,7 @@ from src.ai_intake_v6 import extract_intake, merge_same_trip_intake_rows, should
 from src.case_jar import bisleri_invoice_candidates, bisleri_invoice_quantities, case_jar_totals, is_bisleri_invoice
 from src.invoice_recovery_v4 import PRIORITY_FIELDS, scan_context, recover_entry_fields
 from src.pending_payments_v22 import render_pending_payments
-from src.trip_notes_store import RequestStore
-from src.trip_notes_ui import show_trip_note, trip_note_button, trip_note_styles
+from src.trip_notes_v2 import RequestStore, render_trip_note_control, trip_note_styles
 from src.business_memory import build_business_memory, recall
 from src.config import ROOT
 from src.entry_finance import advance_summary, diesel_expense
@@ -49,7 +48,7 @@ from src.route_expense_export import direct_expense_download_records
 from src.record_integrity import can_edit_record, expense_summary
 from src.record_lookup import outside_date_identifier_matches
 from src.entry_date_confirmation import entry_date_requires_confirmation
-from src.trip_dtr_report_v3 import DTR_REVIEW_COLUMNS, edited_dtr_frame, export_operational_dtr
+from src.trip_dtr_report_v4 import DTR_REVIEW_COLUMNS, SHYAM_REMARKS, edited_dtr_frame, export_operational_dtr
 from src.rtgs_report_v3 import RTGS_REVIEW_COLUMNS, export_rtgs, normalize_rtgs_records
 from src.text_normalization_v2 import canonical_company, canonical_location, canonical_ownership, canonical_vehicle_capacity, plain_remark
 from src.transporter_profiles import VIJAY_FREIGHT_RATES, VIJAY_TRANSPORTER_PROFILES, canonical_transporter_name, resolve_vijay_vehicle_number, vijay_transporter_for_vehicle, vijay_transporter_freight, vijay_transporter_profile
@@ -72,7 +71,7 @@ from src.report_filters_v6 import render_report_filters
 from src.report_status import persist_status_edits
 from src.rtgs_preview import preview_rtgs_report
 from src.report_filters import filter_report_rows
-from src.report_grid import report_editor
+from src.report_grid_v2 import report_editor
 from src.report_design import report_styles, report_heading, rtgs_summary, pnl_table, rtgs_search_options
 from src.billtee_payments import billtee_rtgs_rows
 from src.invoice_viewer import invoice_viewer_html
@@ -93,7 +92,7 @@ from src.vijay_workbook_ui import render_workbook
 from src.vijay_finance import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers
 from src.records_filter_url import encode_filters
 from src.records_refresh import replace_saved_record
-from src.tab_persistence import tab_persistence_script
+from src.tab_persistence_v2 import tab_persistence_script
 from src.record_form_v6 import record_form
 from src.dialog_browser_v4 import explicit_close_script, saved_record_script, close_edited_record_script
 
@@ -106,7 +105,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 hide_manage_app()
-STORE_INTERFACE_VERSION = 45
+STORE_INTERFACE_VERSION = 46
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
 NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]
@@ -181,7 +180,7 @@ def cached_expenses_excel(rows):
 
 @st.cache_data(show_spinner=False, max_entries=12)
 def cached_dtr_excel(frame):
-    # Layout revision 3: comma-separated invoices in one trip cell.
+    # Layout revision 4: include Shyam’s report remarks when present.
     return export_operational_dtr(frame)
 
 
@@ -2689,6 +2688,7 @@ def render_records():
                 show_notes = current_user == 'Shyam' and trip_record_count > 0
                 noted_requests = set()
                 if show_notes:
+                    st.session_state.pop('_trip_note_changes', None)
                     trip_note_styles()
                     try:
                         noted_requests = store.trip_numbers_with_notes(
@@ -2785,9 +2785,9 @@ def render_records():
                         confirm_record_delete(record)
                     if show_notes and not is_expense_record:
                         with actions['notes']:
-                            if trip_note_button(request_number, request_number in noted_requests):
-                                context = '  •   '.join((row_values[3], row_values[2], row_values[7]))
-                                show_trip_note(store, current_user, request_number, context)
+                            context = '  •   '.join((row_values[3], row_values[2], row_values[7]))
+                            render_trip_note_control(store, current_user, request_number, context,
+                                                     request_number in noted_requests)
 
 with records_tab:
     render_records()
@@ -2808,6 +2808,10 @@ def render_generate_reports():
         st.warning("Generate Reports is not available for your account.")
         return
     with st.container(key='report_studio'):
+        if current_user == 'Shyam':
+            st.markdown('<style>.st-key-trip_note_report_refresh{display:none!important}</style>',
+                        unsafe_allow_html=True)
+            st.button('Refresh DTR remarks', key='trip_note_report_refresh')
         visual_kind = st.session_state.get('report_type') or 'DTR'
         report_styles(visual_kind)
         report_heading(visual_kind, st.session_state.get('report_applied_pnl', {}).get('ownership', 'Both'))
@@ -2881,6 +2885,16 @@ def render_generate_reports():
                 dtr_rows.sort(key=lambda row: (as_date(row.get("trip_date")), row.get("id") or 0), reverse=True)
                 ordered_trips = list(reversed(filter_report_rows(dtr_rows, filters)))
                 frame = cached_report_dtr_frame(ordered_trips, KNOWN_COMPANIES, KNOWN_LOCATIONS)
+                disabled_columns = False
+                if current_user == 'Shyam':
+                    trip_numbers = [row['request_number'] for row in ordered_trips if row.get('report_scope') != 'Expense']
+                    try:
+                        remarks = store.trip_remarks(trip_numbers, current_user)
+                    except SQLAlchemyError:
+                        st.error("Could not load Shyam's Remarks. Refresh the report to try again.")
+                        return
+                    frame[SHYAM_REMARKS] = [remarks.get(row['request_number'], '') for row in ordered_trips]
+                    disabled_columns = [SHYAM_REMARKS]
                 title_col, search_col, download_col = st.columns([2.5,2.8,1.4],vertical_alignment="center")
                 with title_col:
                     st.subheader("DTR Report")
@@ -2890,9 +2904,10 @@ def render_generate_reports():
                 display_frame = frame.rename(columns={"Compnay Name": "Company Name"})
                 editor_key = dtr_editor_key(ordered_trips, start.isoformat(), end.isoformat())
                 edited_display_frame = report_editor(display_frame, editor_key, 'report_dtr_grid', search,
-                    column_config={"Sr No.":st.column_config.NumberColumn(width=65),"Company Name":st.column_config.TextColumn(width=270),
+                    disabled=disabled_columns, column_config={"Sr No.":st.column_config.NumberColumn(width=65),"Company Name":st.column_config.TextColumn(width=270),
                         "Date":st.column_config.Column(width=105),"Vehicle No.":st.column_config.TextColumn(width=125),
-                        "Vehicle Type":st.column_config.TextColumn(width=100)})
+                        "Vehicle Type":st.column_config.TextColumn(width=100),
+                        **({SHYAM_REMARKS: st.column_config.TextColumn(width=300)} if disabled_columns else {})})
                 components.html(latest_rows_scroll_script(
                     "report_dtr_grid", repr([row.get("request_number") for row in ordered_trips]),
                 ), height=0)

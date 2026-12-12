@@ -7,18 +7,18 @@ from streamlit.testing.v1 import AppTest
 from tests.test_report_filters import run
 
 
-def report_source(db_path):
+def report_source(db_path, user='Sid'):
     tree=ast.parse(Path('app.py').read_text())
     modules={'src.expense_linking','src.invoice_display','src.number_format','src.expense_periods',
-        'src.trip_dtr_report_v3','src.rtgs_report_v3','src.text_normalization_v2','src.transporter_profiles',
-        'src.vehicle_normalization','src.vehicle_placer','src.current_pnl_report_v6','src.report_filters_v6','src.report_status','src.report_filters','src.report_grid','src.report_design','src.report_status',
+        'src.trip_dtr_report_v4','src.rtgs_report_v3','src.text_normalization_v2','src.transporter_profiles',
+        'src.vehicle_normalization','src.vehicle_placer','src.current_pnl_report_v6','src.report_filters_v6','src.report_status','src.report_filters','src.report_grid_v2','src.report_design','src.report_status',
         'src.billtee_payments','src.upi_payments','src.balance_reconciliation','src.balance_payments',
         'src.report_scroll','src.dtr_dates','src.ashok_dates','src.vijay_finance','src.historical_pnl','src.pnl_excel'}
     helpers={'scope_report_rows','clean_text','number','as_date','unpack','ownership_matches','request_label',
         'rtgs_row_styles','rtgs_remark','trip_auto_remark','dtr_cell_value','changed_dtr_rows',
         'cached_report_dtr_frame','cached_dtr_excel','cached_rtgs_excel','cached_pnl_excel','render_generate_reports'}
     nodes=[n for n in tree.body if isinstance(n,ast.ImportFrom) and n.module in modules or isinstance(n,ast.FunctionDef) and n.name in helpers]
-    prefix='''
+    prefix=f'''
 import datetime as dt
 from contextlib import nullcontext
 from functools import partial
@@ -32,7 +32,7 @@ from src.request_store import RequestStore
 from src.rtgs_preview import preview_rtgs_report
 from tests.test_pending_payments import trip
 from src.operational_dates import OPERATIONS_START
-current_user='Sid'
+current_user={user!r}
 can_generate_reports=can_generate_pnl=True
 KNOWN_COMPANIES=[]
 CUSTOM_COMPANIES=[]

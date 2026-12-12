@@ -1,14 +1,19 @@
 from html import escape
+import json
+import re
 
 import streamlit as st
+import streamlit.components.v1 as components
 from sqlalchemy.exc import SQLAlchemyError
 
+from .dialog_close import close_active_dialog
 from .trip_notes_store import TRIP_NOTE_LIMIT
 
 
 def trip_note_styles():
-    st.html("""
+    st.markdown("""
     <style>
+    .st-key-shyam_records_table [class*="st-key-trip_note_refresh_"] { display: none!important; }
     .st-key-shyam_records_table [class*="st-key-trip_note_add_"] button,
     .st-key-shyam_records_table [class*="st-key-trip_note_view_"] button {
         position: relative; overflow: visible; width: 32px; min-width: 32px;
@@ -120,10 +125,19 @@ def trip_note_styles():
         .trip-note-badge, .trip-note-badge.saved { flex-basis: 42px; height: 42px; }
     }
     </style>
-    """)
+    """, unsafe_allow_html=True)
 
 
-def trip_note_button(request_number, has_note):
+@st.fragment
+def render_trip_note_control(store, user, request_number, context, has_note):
+    has_note = st.session_state.get('_trip_note_changes', {}).get(request_number, has_note)
+    st.button('Refresh note icon', key=f'trip_note_refresh_{request_number}')
+    if _trip_note_button(request_number, has_note):
+        st.session_state.pop(f'trip_note_text_{request_number}', None)
+        _show_trip_note(store, user, request_number, context)
+
+
+def _trip_note_button(request_number, has_note):
     action = 'view' if has_note else 'add'
     label = 'View Note' if has_note else 'Add Notes'
     return st.button(
@@ -171,7 +185,9 @@ def _trip_note_editor(store, user, request_number, context, saved_note):
             else:
                 remove = False
                 if secondary.button('Cancel', key='trip_note_cancel'):
-                    st.rerun()
+                    if not close_active_dialog():
+                        st.rerun()
+                    return
             save = primary.button('Save Note', key='trip_note_save', type='primary')
         if remove or save:
             try:
@@ -181,20 +197,37 @@ def _trip_note_editor(store, user, request_number, context, saved_note):
             except SQLAlchemyError:
                 st.error('Could not update the trip note. Please try again.')
             else:
-                st.rerun()
+                st.session_state.setdefault('_trip_note_changes', {})[request_number] = not remove
+                components.html(_close_saved_note_script(request_number), height=0)
 
 
-@st.dialog('Trip Notes', on_dismiss='rerun')
+def _close_saved_note_script(request_number):
+    refresh_key = json.dumps('st-key-trip_note_refresh_' + re.sub(r'[^a-zA-Z0-9_-]', '-', request_number))
+    return '''<script>
+(() => {
+  const host = window.parent, doc = host.document;
+  const dialog = window.frameElement?.closest('[role="dialog"]');
+  const close = dialog?.querySelector('button[aria-label="Close"]');
+  const refresh = doc.getElementsByClassName(''' + refresh_key + ''')[0]?.querySelector('button');
+
+  host.__oneshotRemarksDirty = true;
+  close?.click();
+  refresh?.click();
+})();
+</script>'''
+
+
+@st.dialog('Trip Notes', on_dismiss='ignore')
 def _add_trip_note(store, user, request_number, context):
     _trip_note_editor(store, user, request_number, context, None)
 
 
-@st.dialog('Trip Note', on_dismiss='rerun')
+@st.dialog('Trip Note', on_dismiss='ignore')
 def _view_trip_note(store, user, request_number, context, note):
     _trip_note_editor(store, user, request_number, context, note)
 
 
-def show_trip_note(store, user, request_number, context):
+def _show_trip_note(store, user, request_number, context):
     try:
         note = store.get_trip_note(request_number, user)
     except SQLAlchemyError:

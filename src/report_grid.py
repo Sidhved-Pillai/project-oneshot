@@ -17,6 +17,9 @@ def report_editor(frame, key, container_key, search, disabled=False, column_conf
     state_key='_report_grid_'+container_key
     state=st.session_state.get(state_key,{})
     full=state['frame'].copy(deep=True) if state.get('key')==key else frame.copy(deep=True)
+    locked_columns = disabled if isinstance(disabled, (list, tuple)) else ()
+    for column in locked_columns:
+        full[column] = frame[column]
     query=search.strip().casefold()
     mask=full.astype(str).apply(lambda col:col.str.casefold().str.contains(query,regex=False)).any(axis=1) if query else [True]*len(full)
     generation=state.get('generation',0)+(state.get('query')!=query)
@@ -32,6 +35,8 @@ def report_editor(frame, key, container_key, search, disabled=False, column_conf
                 key=key+'_'+str(generation)+'_'+hashlib.sha256(query.encode()).hexdigest()[:10],disabled=disabled,
                 column_config=column_config,column_order=column_order,num_rows='fixed')
         full=merge_visible_edits(full,edited)
+    for column in locked_columns:
+        full[column] = frame[column]
     st.session_state[state_key]={'key':key,'frame':full,'query':query,'generation':generation}
     if query:st.caption(f'{len(visible)} matching row(s) · Search only changes the table view; downloads include the applied report and selections.')
     return full

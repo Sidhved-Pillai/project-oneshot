@@ -17,17 +17,20 @@ DTR_REVIEW_COLUMNS = [
     "Received Date", "Remark",
 ]
 OPERATIONAL_DTR_COLUMNS = [column for column in DTR_REVIEW_COLUMNS if column != "Review Notes"]
+SHYAM_REMARKS = "Shyam's Remarks"
 EXPORT_NAMES = {"Compnay Name": "Company Name", "UPI": "UPI "}
 
 
 def edited_dtr_frame(display_frame):
     """Restore internal DTR columns after users edit the readable preview."""
-    return display_frame.rename(columns={"Company Name": "Compnay Name"}).reindex(columns=DTR_REVIEW_COLUMNS)
+    columns = [*DTR_REVIEW_COLUMNS, SHYAM_REMARKS] if SHYAM_REMARKS in display_frame else DTR_REVIEW_COLUMNS
+    return display_frame.rename(columns={"Company Name": "Compnay Name"}).reindex(columns=columns)
 
 
 def export_operational_dtr(df):
     output = BytesIO()
-    safe = df.reindex(columns=OPERATIONAL_DTR_COLUMNS).copy()
+    columns = [*OPERATIONAL_DTR_COLUMNS, SHYAM_REMARKS] if SHYAM_REMARKS in df else OPERATIONAL_DTR_COLUMNS
+    safe = df.reindex(columns=columns).copy()
     safe['Invoice No.'] = safe['Invoice No.'].map(dtr_invoice_text)
     safe = safe.rename(columns=EXPORT_NAMES)
     date_columns = ["Date", "Received Date"]
@@ -51,6 +54,10 @@ def export_operational_dtr(df):
             for cell in ws[letter][1:]:
                 if name in date_columns and cell.value is not None:
                     cell.number_format = "dd-mm-yyyy"
+                elif name == SHYAM_REMARKS:
+                    if cell.value is not None:
+                        cell.data_type = "s"
+                    cell.alignment = Alignment(wrap_text=True, vertical="top")
                 elif name in text_columns:
                     cell.number_format = "@"
     return output.getvalue()

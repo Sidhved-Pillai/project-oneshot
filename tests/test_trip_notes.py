@@ -36,10 +36,13 @@ def test_private_note_persists_and_keeps_trip_data_separate(tmp_path):
     assert reopened.trip_numbers_with_notes([trip_number, expense_number], 'Shyam') == {trip_number}
     first = reopened.get_trip_note(trip_number, 'Shyam')
     assert first['note'] == 'First line\nSecond line'
+    assert reopened.trip_remarks([trip_number, expense_number], 'Shyam') == {trip_number: first['note']}
     with pytest.raises(ValueError, match='Only Shyam'):
         reopened.get_trip_note(trip_number, 'Sid')
     with pytest.raises(ValueError, match='Only Shyam'):
         reopened.trip_numbers_with_notes([trip_number], 'Ajit')
+    with pytest.raises(ValueError, match='Only Shyam'):
+        reopened.trip_remarks([trip_number], 'Sid')
     with pytest.raises(ValueError, match='Only Shyam'):
         reopened.change_trip_note(trip_number, 'Ajit', None)
 
@@ -78,3 +81,43 @@ def test_records_notes_button_is_only_visible_to_shyam(tmp_path, monkeypatch):
     sid.run()
     assert not sid.exception
     assert not any(button.label in ('Add Notes', 'View Note') for button in sid.button)
+
+
+def test_shyam_dtr_remarks_update_in_report_and_export(tmp_path):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from src.trip_dtr_report import SHYAM_REMARKS, edited_dtr_frame, export_operational_dtr
+    from tests.test_report_filters import run
+    from tests.test_report_studio import report_source
+
+    path = tmp_path / 'report-notes.db'
+    source = report_source(path, user='Shyam')
+    app = AppTest.from_string(source).run()
+    assert not app.exception
+    assert app.dataframe[0].value[SHYAM_REMARKS].tolist() == ['']
+
+    store = RequestStore(f'sqlite:///{path}')
+    number = store.list()[0]['request_number']
+    text = '=1+1\nInclude waiting charges.'
+    store.change_trip_note(number, 'Shyam', text)
+    app.button(key='trip_note_report_refresh').click()
+    run(app)
+    assert not app.exception
+    assert app.dataframe[0].value[SHYAM_REMARKS].tolist() == [text]
+
+    edited = edited_dtr_frame(app.dataframe[0].value)
+    sheet = load_workbook(BytesIO(export_operational_dtr(edited)))['DTR']
+    assert sheet.cell(1, sheet.max_column).value == SHYAM_REMARKS
+    cell = sheet.cell(2, sheet.max_column)
+    assert cell.value == text and cell.data_type == 's' and cell.alignment.wrap_text
+
+    store.change_trip_note(number, 'Shyam', None)
+    app.button(key='trip_note_report_refresh').click()
+    run(app)
+    assert not app.exception
+    assert app.dataframe[0].value[SHYAM_REMARKS].tolist() == ['']
+
+    sid = AppTest.from_string(report_source(tmp_path / 'sid-notes.db')).run()
+    assert not sid.exception and SHYAM_REMARKS not in sid.dataframe[0].value

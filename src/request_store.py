@@ -886,13 +886,20 @@ class RequestStore(SettlementStore):
         )
 
     def trip_numbers_with_notes(self, request_numbers, user):
+        return set(self._trip_note_fields(request_numbers, user))
+
+    def trip_remarks(self, request_numbers, user):
+        return dict(self._trip_note_fields(request_numbers, user, trip_notes.c.note))
+
+    def _trip_note_fields(self, request_numbers, user, *fields):
         active_trip = self._active_trip_note_requests(user)
         if not request_numbers:
-            return set()
+            return []
         with self.engine.connect() as conn:
-            return set(conn.execute(select(trip_notes.c.request_number).join(requests).where(
+            rows = conn.execute(select(trip_notes.c.request_number, *fields).join(requests).where(
                 trip_notes.c.request_number.in_(request_numbers), *active_trip,
-            )).scalars())
+            ))
+            return rows.all() if fields else rows.scalars().all()
 
     def get_trip_note(self, request_number, user):
         active_trip = self._active_trip_note_requests(user)

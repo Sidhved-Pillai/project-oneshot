@@ -45,7 +45,15 @@ def tab_persistence_script(user=''):
     const wanted = Array.from(list?.querySelectorAll(tabSelector) || [])
       .find(tab => tab.textContent.trim() === remembered && tab.getClientRects().length);
     if (!wanted) return;
-    if (wanted.getAttribute('aria-selected') !== 'true') wanted.click();
+    if (wanted.getAttribute('aria-selected') !== 'true') {
+      wanted.click();
+    } else if (remembered === 'Generate Reports' && host.__oneshotRemarksDirty) {
+      const refresh = doc.querySelector('.st-key-trip_note_report_refresh button');
+      if (refresh) {
+        host.__oneshotRemarksDirty = false;
+        refresh.click();
+      }
+    }
     syncUrl();
   }
 
