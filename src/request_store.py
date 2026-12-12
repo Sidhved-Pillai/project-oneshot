@@ -3,11 +3,12 @@ import json
 import math
 import os
 import uuid
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 import pandas as pd
 from sqlalchemy import (
-    Boolean, Column, Date, DateTime, Integer, LargeBinary, MetaData, Numeric,
+    Boolean, Column, Date, DateTime, ForeignKey, Integer, LargeBinary, MetaData, Numeric,
     String, Table, Text, bindparam, create_engine, delete, false, func, insert, inspect, literal, select, text, union_all, update,
 )
 
@@ -65,6 +66,14 @@ requests = Table(
     Column("created_at", DateTime, nullable=False, server_default=func.now()),
     Column("updated_at", DateTime, nullable=False, server_default=func.now()),
     Column("is_archived", Boolean, nullable=False, default=False, server_default=false()),
+)
+
+TRIP_NOTE_LIMIT = 500
+trip_notes = Table(
+    "shyam_trip_notes", metadata,
+    Column("request_number", String(40), ForeignKey("dtr_requests.request_number", ondelete="CASCADE"), primary_key=True),
+    Column("note", Text, nullable=False),
+    Column("created_at", DateTime, nullable=False),
 )
 
 balance_payments = Table(
@@ -587,6 +596,7 @@ class RequestStore(SettlementStore):
         """Permanently delete one unified record and its revision history."""
         with self.engine.begin() as conn:
             conn.execute(delete(record_revisions).where(record_revisions.c.request_number == request_number))
+            conn.execute(delete(trip_notes).where(trip_notes.c.request_number == request_number))
             return conn.execute(delete(requests).where(requests.c.request_number == request_number)).rowcount
 
     def send_balance_payment(self, request_number, user, _conn=None, expected_amount=None):
@@ -866,6 +876,55 @@ class RequestStore(SettlementStore):
             return {**snapshot, 'bill_number':f'BP-{row["id"]:06d}', 'created_at':str(row['created_at']),
                     'payment_status':statuses}
 
+    def _active_trip_note_requests(self, user):
+        if user != 'Shyam':
+            raise ValueError('Only Shyam can access trip notes.')
+        return (
+            requests.c.report_scope != 'Expense',
+            requests.c.is_archived.is_(False),
+            requests.c.status.is_distinct_from('Cancelled'),
+        )
+
+    def trip_numbers_with_notes(self, request_numbers, user):
+        active_trip = self._active_trip_note_requests(user)
+        if not request_numbers:
+            return set()
+        with self.engine.connect() as conn:
+            return set(conn.execute(select(trip_notes.c.request_number).join(requests).where(
+                trip_notes.c.request_number.in_(request_numbers), *active_trip,
+            )).scalars())
+
+    def get_trip_note(self, request_number, user):
+        active_trip = self._active_trip_note_requests(user)
+        with self.engine.connect() as conn:
+            row = conn.execute(select(trip_notes.c.note, trip_notes.c.created_at).join(requests).where(
+                trip_notes.c.request_number == request_number, *active_trip,
+            )).mappings().first()
+            return dict(row) if row else None
+
+    def change_trip_note(self, request_number, user, note):
+        """Save a private note, or remove it when note is None."""
+        active_trip = self._active_trip_note_requests(user)
+        if note is not None:
+            if len(note.encode('utf-16-le')) // 2 > TRIP_NOTE_LIMIT or not note.strip():
+                raise ValueError(f'Enter a note between 1 and {TRIP_NOTE_LIMIT} characters.')
+            note = note.strip()
+
+        with self.engine.begin() as conn:
+            trip = conn.execute(select(requests.c.id).where(
+                requests.c.request_number == request_number, *active_trip,
+            ).with_for_update()).scalar_one_or_none()
+            if trip is None:
+                raise ValueError('Choose an active trip record.')
+            match = trip_notes.c.request_number == request_number
+            if note is None:
+                conn.execute(delete(trip_notes).where(match))
+            elif not conn.execute(update(trip_notes).where(match).values(note=note)).rowcount:
+                conn.execute(insert(trip_notes).values(
+                    request_number=request_number, note=note,
+                    created_at=dt.datetime.now(ZoneInfo('Asia/Kolkata')).replace(tzinfo=None),
+                ))
+
     def mark_invoice_receipts(self, changes, user):
         """Save a receipt batch in one transaction, including its audit history."""
         if user != 'Shyam':
@@ -878,7 +937,6 @@ class RequestStore(SettlementStore):
         """Set the desired receipt state atomically, preserving pre-receipt LR fields."""
         if user != 'Shyam':
             raise ValueError('Only Shyam can acknowledge invoice hard copies.')
-        from zoneinfo import ZoneInfo
         from contextlib import nullcontext
         with (nullcontext(_conn) if _conn is not None else self.engine.begin()) as conn:
             row = conn.execute(select(*REQUEST_METADATA_COLUMNS).where(
@@ -1154,6 +1212,9 @@ class RequestStore(SettlementStore):
         with self.engine.begin() as conn:
             conn.execute(delete(record_revisions).where(record_revisions.c.batch_id == batch_id))
             conn.execute(delete(request_attachments).where(request_attachments.c.batch_id == batch_id))
+            conn.execute(delete(trip_notes).where(trip_notes.c.request_number.in_(
+                select(requests.c.request_number).where(requests.c.batch_id == batch_id),
+            )))
             deleted_rows = conn.execute(delete(requests).where(requests.c.batch_id == batch_id)).rowcount
             deleted_batch = conn.execute(delete(intake_batches).where(intake_batches.c.batch_id == batch_id)).rowcount
         return {"requests": deleted_rows, "batches": deleted_batch}

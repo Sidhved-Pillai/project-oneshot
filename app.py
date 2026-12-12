@@ -26,7 +26,9 @@ from src.access_control import PRIVATE_RECORD_USERS, FULL_DELETE_USERS, SELF_DEL
 from src.ai_intake_v6 import extract_intake, merge_same_trip_intake_rows, should_autofill_field
 from src.case_jar import bisleri_invoice_candidates, bisleri_invoice_quantities, case_jar_totals, is_bisleri_invoice
 from src.invoice_recovery_v4 import PRIORITY_FIELDS, scan_context, recover_entry_fields
-from src.pending_payments_v22 import RequestStore, render_pending_payments
+from src.pending_payments_v22 import render_pending_payments
+from src.trip_notes_store import RequestStore
+from src.trip_notes_ui import show_trip_note, trip_note_button, trip_note_styles
 from src.business_memory import build_business_memory, recall
 from src.config import ROOT
 from src.entry_finance import advance_summary, diesel_expense
@@ -104,7 +106,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 hide_manage_app()
-STORE_INTERFACE_VERSION = 44
+STORE_INTERFACE_VERSION = 45
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
 NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]
@@ -2684,12 +2686,25 @@ def render_records():
                 title = 'Trip Records' if record_type == TRIP_RECORDS else 'Direct Expenses' if record_type == DIRECT_EXPENSES else 'Records'
                 shyam_range_slot.markdown(f'<div class="sr-table-title"><span class="sr-table-icon">{records_truck}</span>{title}<small>{page_start + 1}–{page_start + len(visible_rows)} of {len(rows)} records</small></div>', unsafe_allow_html=True)
             with st.container(height=360 if designed_records else 420, border=True, key=table_key):
+                show_notes = current_user == 'Shyam' and trip_record_count > 0
+                noted_requests = set()
+                if show_notes:
+                    trip_note_styles()
+                    try:
+                        noted_requests = store.trip_numbers_with_notes(
+                            [row['request_number'] for row in visible_rows], current_user,
+                        )
+                    except SQLAlchemyError:
+                        st.warning('Trip notes could not be loaded. Refresh Records to try again.')
+                        show_notes = False
                 has_delete_column = current_user in FULL_DELETE_USERS or current_user in SELF_DELETE_USERS
                 action_names = ['edit']
                 if current_user == 'Shyam':
                     action_names.append('received')
                 if has_delete_column:
                     action_names.append('delete')
+                if show_notes:
+                    action_names.append('notes')
                 record_widths = [.75, 1.1, .8, .9, 1.1, 1.15, 1, *([.43] * len(action_names))]
                 has_trip_rows = trip_record_count > 0
                 has_expense_rows = expense_record_count > 0
@@ -2698,6 +2713,8 @@ def render_records():
                 shyam_layout = designed_records
                 if shyam_layout:
                     record_widths = [.3, .8, .85, 1.05, .7, .95, 1.15, 1.5, .9, 1.1, 1.35]
+                    if show_notes:
+                        record_widths[-1] = 1.65
                     value_title = 'Revenue (₹)' if value_title == 'Revenue' else value_title
                     record_titles = ('#', 'Branch', 'Trip Date', 'Vehicle No.', 'Vehicle Type', 'LR No.', 'Invoice No.', 'From – To', value_title, 'LR Status', 'Actions')
                 value_column = 8 if shyam_layout else 6
@@ -2710,6 +2727,7 @@ def render_records():
                 if record_type == DIRECT_EXPENSES and current_user in EXPENSE_RECORD_SUMMARY_USERS:
                     header[value_column].caption(f"Total Figure = {format_inr(sum(number(row.get('amount')) for row in rows))}")
                 for row_index, record in enumerate(visible_rows, page_start + 1):
+                    request_number = record['request_number']
                     raw = unpack(record.get("dtr_data"))
                     with st.container(key=f"{current_user.casefold()}_record_row_{record['request_number']}") if shyam_layout else nullcontext():
                         columns = st.columns(record_widths, vertical_alignment="center")
@@ -2750,7 +2768,6 @@ def render_records():
                         record_edit_control(record)
                     can_delete_visible_record = current_user == "Ajit" or can_delete_record(current_user, record)
                     if current_user == 'Shyam' and not is_expense_record:
-                        request_number = record['request_number']
                         received = raw.get('_hard_copy_received_by') == 'Shyam'
                         key = f'receipt_draft_{request_number}'
                         st.session_state[key] = st.session_state.get('_shyam_saved_receipts', {}).get(request_number, received)
@@ -2766,6 +2783,11 @@ def render_records():
                         )
                     if can_delete_visible_record and actions['delete'].button("Delete", icon=":material/delete:", key=f"delete_record_{record['request_number']}", help="Delete record", use_container_width=True):
                         confirm_record_delete(record)
+                    if show_notes and not is_expense_record:
+                        with actions['notes']:
+                            if trip_note_button(request_number, request_number in noted_requests):
+                                context = '  •   '.join((row_values[3], row_values[2], row_values[7]))
+                                show_trip_note(store, current_user, request_number, context)
 
 with records_tab:
     render_records()
