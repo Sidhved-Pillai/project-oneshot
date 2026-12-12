@@ -90,7 +90,6 @@ from src.member_idle_ui import TOKEN_KEY, end_member_session, watch_member_idle
 from src.branch_names import canonical_branch as normalized_branch_name
 from src.batched_records_v11 import render_filters, filter_identifiers
 from src.operational_dates_v2 import OPERATIONS_START
-from src.vijay_workbook_ui_v2 import render_workbook
 from src.access_control_v2 import LIMITED_RECORD_BRANCH
 from src.entry_duplicate_ui_v2 import REVIEW_KEY, review_entry_duplicates
 from src.entry_duplicates import EntryDuplicateReview, matching_entry_groups
@@ -1053,28 +1052,6 @@ def expense_payload(v, files):
 
 def is_vijay_workbook_record(row):
     return row.get("created_by") == "Vijay" and bool(unpack(row.get("dtr_data")).get("_vijay_workbook"))
-
-
-def vijay_workbook_payload(values):
-    is_expense = values["is_expense"]
-    values = {**values, "branch": canonical_branch(values["branch"])}
-    payload = expense_payload(values, []) if is_expense else trip_payload(values, [])
-    payload.update(created_by="Vijay", payment=values["payment"])
-    dtr = payload["dtr_data"]
-    dtr["_vijay_workbook"] = True
-    if is_expense:
-        dtr.update({"Diesel Qty": values["diesel_quantity"], "Diesel Rate": values["diesel_rate"]})
-        payload["diesel_quantity"] = values["diesel_quantity"] or None
-        payload["company_name"] = values["company_name"]
-    else:
-        payload["report_scope"] = "DTR"
-        dtr["LR No."] = values["lr_number"] or values["invoice_number"]
-        payload["amount"] += values["repairs_maintenance"]
-        payload["balance_amount"] -= values["repairs_maintenance"]
-        dtr["Balance Amt."] = payload["balance_amount"]
-        if values["remarks"]:
-            payload["notes"] = dtr["Remark"] = values["remarks"]
-    return payload
 
 
 def page_intro(kicker, title, description, icon):
@@ -2248,10 +2225,7 @@ def render_new_entry():
 
 if new_tab is not None:
     with new_tab:
-        if current_user == "Vijay" and str(secret("VIJAY_LEGACY_ENTRY_FORM") or "").lower() not in {"1", "true", "yes"}:
-            render_workbook(store, current_user, vijay_workbook_payload)
-        else:
-            render_new_entry()
+        render_new_entry()
 
 @st.fragment
 def render_direct_expenses():

@@ -15,3 +15,20 @@ def test_vijay_bulk_import_and_pending_matching_are_removed():
     assert 'confirm_vijay_records_import' not in source
     assert "current_user in {'Manish', 'Vijay'}" in source
     assert "'Download Excel'" in source
+
+
+def test_vijay_new_entry_opens_the_trip_form(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv('DATABASE_URL', f"sqlite:///{tmp_path / 'vijay.db'}")
+    monkeypatch.setattr('src.entry_drafts.entry_draft_bridge', lambda user: None)
+    app = AppTest.from_file('app.py', default_timeout=30)
+    app.session_state['authenticated'] = True
+    app.session_state['authenticated_user'] = 'Vijay'
+    app.run()
+
+    assert not app.exception
+    new_entry = next(tab for tab in app.tabs if tab.label == 'New Entry')
+    assert new_entry.text_input(key='trip_0_invoice_number').label == 'Invoice number *'
+    assert new_entry.text_input(key='trip_0_vehicle_number').label == 'Vehicle number *'
+    assert new_entry.button(key='trip_0_save').label == 'Save and Add Another'
