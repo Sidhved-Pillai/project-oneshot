@@ -92,7 +92,7 @@ from src.batched_records_v11 import render_filters, filter_identifiers
 from src.operational_dates_v2 import OPERATIONS_START
 from src.vijay_workbook_ui_v2 import render_workbook
 from src.access_control_v2 import LIMITED_RECORD_BRANCH
-from src.entry_duplicate_ui import REVIEW_KEY, review_entry_duplicates
+from src.entry_duplicate_ui_v2 import REVIEW_KEY, review_entry_duplicates
 from src.entry_duplicates import EntryDuplicateReview, matching_entry_groups
 from src.vijay_finance import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers
 from src.records_filter_url import encode_filters
@@ -2206,22 +2206,30 @@ def render_new_entry():
                 else:
                     finish_trip_save(payload, entry_generation)
             elif (
-                not save_disabled and not empty_vehicle and values.get('revenue') is not None
-                and values.get('from_location') and values.get('to_location')
+                not empty_vehicle and (values.get('invoice_number') or values.get('lr_number'))
                 and st.query_params.get('oneshot_tab', 'New Entry') == 'New Entry'
                 and not st.session_state.get(REVIEW_KEY) and not st.session_state.get('_trip_date_confirmation')
             ):
-                identifiers = (entry_generation, values['invoice_number'], values.get('lr_number'))
+                identifiers = (entry_generation, values.get('invoice_number'), values.get('lr_number'),
+                               tuple(item.file_id for item in upload))
                 if st.session_state.get('_entry_duplicate_prompt') != identifiers:
                     probe = {'company_name': values['company_name'], 'invoice_number': values['invoice_number'],
                              'lr_number': values.get('lr_number'), 'created_by': current_user}
                     groups = matching_entry_groups([probe], normalization_rows, current_user)
                     if groups:
-                        payload = {**trip_payload(values, files, invoice_filename), 'created_by': current_user}
+                        preview_only = (save_disabled or values.get('revenue') is None
+                                        or not values.get('from_location') or not values.get('to_location'))
+                        if preview_only:
+                            payload = {**probe, 'trip_date': values['date'], 'vehicle_number': values['vehicle_number'],
+                                       'from_location': values['from_location'], 'to_location': values['to_location'],
+                                       'revenue': values.get('revenue')}
+                        else:
+                            payload = {**trip_payload(values, files, invoice_filename), 'created_by': current_user}
                         st.session_state['_entry_duplicate_prompt'] = identifiers
                         st.session_state[REVIEW_KEY] = {
                             'user': current_user, 'payloads': [payload], 'groups': groups,
                             'generation': entry_generation, 'date_confirmed': False,
+                            'preview_only': preview_only,
                         }
         if confirmation := st.session_state.get('_trip_date_confirmation'):
             confirm_trip_month(*confirmation)

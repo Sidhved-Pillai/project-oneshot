@@ -141,10 +141,11 @@ def _values(row):
     data = trip_data(row)
     date = row.get('trip_date')
     created = local_time(row['created_at']) if row.get('created_at') else None
+    freight = row.get('revenue')
     route = f"{row.get('from_location') or data.get('From') or '—'} → {row.get('to_location') or data.get('To') or '—'}"
     return (
         date.strftime('%d/%m/%Y') if date else '—', row.get('vehicle_number') or '—', route,
-        row.get('lr_number') or data.get('LR No.') or '—', format_inr(row.get('revenue') or 0, 0),
+        row.get('lr_number') or data.get('LR No.') or '—', format_inr(freight, 0) if freight is not None else '—',
         row.get('created_by') or '—', created.strftime('%d/%m/%Y, %I:%M %p').replace(', 0', ', ') if created else '—',
     )
 
@@ -213,5 +214,11 @@ def review_entry_duplicates(store, user, continue_save):
                         else:
                             st.rerun()
         with st.container(key='entry_dup_save'):
-            if st.button('Continue and Save Anyway', icon=':material/check:', type='primary', width='stretch', key='entry_dup_continue'):
-                continue_save(reviewed_entry_versions(groups))
+            preview_only = review.get('preview_only', False)
+            label = 'Continue Editing' if preview_only else 'Continue and Save Anyway'
+            if st.button(label, icon=':material/check:', type='primary', width='stretch', key='entry_dup_continue'):
+                if preview_only:
+                    _dismiss_review()
+                    st.rerun()
+                else:
+                    continue_save(reviewed_entry_versions(groups))
