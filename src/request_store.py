@@ -304,25 +304,76 @@ class RequestStore(SettlementStore):
         with self.engine.begin() as conn:
             return self._create_record(conn, values)
 
-    def create_trip(self, values, duplicate_check):
-        """Check the member's live identifiers and save in the same transaction."""
+    def _lock_entry_review(self, conn):
+        if conn.dialect.name == "postgresql":
+            conn.execute(select(func.pg_advisory_xact_lock(func.hashtext("trip-entry-review"))))
+        elif conn.dialect.name == "sqlite":
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+
+    def _entry_duplicate_groups(self, conn, payloads, user):
+        from .entry_duplicates import matching_entry_groups
+
+        if all(row.get('report_scope') == 'Expense' or row.get('company_name') == 'Empty Vehicle'
+               for row in payloads):
+            return {}
+        rows = conn.execute(select(
+            requests.c.request_number, requests.c.report_scope, requests.c.status,
+            requests.c.trip_date, requests.c.vehicle_number, requests.c.from_location,
+            requests.c.to_location, requests.c.branch, requests.c.company_name,
+            requests.c.created_by, requests.c.created_at, requests.c.updated_at,
+            requests.c.revenue, requests.c.invoice_number, requests.c.dtr_data,
+        ).where(
+            requests.c.is_archived.is_(False), requests.c.status != 'Cancelled',
+            requests.c.report_scope != 'Expense',
+        )).mappings()
+        return matching_entry_groups(payloads, map(dict, rows), user)
+
+    def _check_entry_review(self, conn, payloads, user, approved):
+        from .entry_duplicates import EntryDuplicateReview, reviewed_entry_versions
+
+        groups = self._entry_duplicate_groups(conn, payloads, user)
+        if groups and any(
+            key not in approved or str(approved[key]) != str(version)
+            for key, version in reviewed_entry_versions(groups).items()
+        ):
+            raise EntryDuplicateReview(groups)
+
+    def create_trip(self, values, approved=None):
+        """Check live matching trips and save only after the current matches are reviewed."""
         with self.engine.begin() as conn:
-            if values.get("company_name") != "Empty Vehicle":
-                user = values["created_by"]
-                if conn.dialect.name == "postgresql":
-                    conn.execute(select(func.pg_advisory_xact_lock(func.hashtext("trip-entry:" + user))))
-                elif conn.dialect.name == "sqlite":
-                    conn.exec_driver_sql("BEGIN IMMEDIATE")
-                existing = conn.execute(select(
-                    requests.c.created_by, requests.c.invoice_number, requests.c.dtr_data, requests.c.status,
-                ).where(
-                    func.trim(requests.c.created_by) == user,
-                    requests.c.is_archived.is_(False),
-                    requests.c.status != "Cancelled",
-                )).mappings().all()
-                if duplicate_check(existing):
-                    raise ValueError("This invoice or LR is already saved. No duplicate was created.")
+            self._lock_entry_review(conn)
+            self._check_entry_review(conn, [values], values['created_by'], approved or {})
             return self._create_record(conn, values)
+
+    def remove_entry_duplicate(self, payloads, request_number, expected_version, user):
+        """Archive a still-matching, unchanged trip and record the removal in Logs."""
+        if any(payload.get('created_by') != user for payload in payloads):
+            raise ValueError('The signed-in user changed. Reopen duplicate review.')
+        with self.engine.begin() as conn:
+            self._lock_entry_review(conn)
+            row = conn.execute(select(*REQUEST_METADATA_COLUMNS).where(
+                requests.c.request_number == request_number,
+            ).with_for_update()).mappings().first()
+            from .entry_duplicates import matching_entry_groups
+            if (row is None or str(row['updated_at']) != str(expected_version)
+                    or not matching_entry_groups(payloads, [row], user)):
+                raise ValueError('This record changed or is no longer a match. Reopen duplicate review.')
+            original = dict(row)
+            source = 'new_entry_duplicate_removal'
+            self._archive_duplicate(conn, original, source, user)
+            return self._entry_duplicate_groups(conn, payloads, user)
+
+    def _archive_duplicate(self, conn, row, source, user):
+        from .entry_duplicates import trip_data
+
+        data = dict(trip_data(row))
+        data['_deleted_previous_status'] = row.get('status') or 'Submitted'
+        values = {'is_archived': True, 'status': 'Cancelled', 'dtr_data': json.dumps(data, default=str),
+                  'updated_at': dt.datetime.now()}
+        key = row['request_number']
+        self._insert_revision(conn, key, row, 'before_' + source, user)
+        conn.execute(update(requests).where(requests.c.request_number == key).values(**values))
+        self._insert_revision(conn, key, {**row, **values}, source, user)
 
     def _create_record(self, conn, values):
         clean = self._clean_values(values)
@@ -346,7 +397,7 @@ class RequestStore(SettlementStore):
             row = conn.execute(select(workbook_drafts).where(workbook_drafts.c.owner == owner)).mappings().first()
         return (row["version"], json.loads(row["payload"])) if row else (None, None)
 
-    def save_workbook_draft(self, owner, expected, draft, records=None):
+    def save_workbook_draft(self, owner, expected, draft, records=None, *, review_approved=None):
         """Replace a draft, optionally publishing records in the same transaction."""
         from sqlalchemy.exc import IntegrityError
 
@@ -354,6 +405,8 @@ class RequestStore(SettlementStore):
         condition = (workbook_drafts.c.owner == owner) & (workbook_drafts.c.version == expected)
         try:
             with self.engine.begin() as conn:
+                if records is not None:
+                    self._lock_entry_review(conn)
                 if expected is None:
                     conn.execute(insert(workbook_drafts).values(
                         owner=owner, version=version, payload=json.dumps(draft),
@@ -371,11 +424,15 @@ class RequestStore(SettlementStore):
                 if records is not None:
                     from .vijay_workbook import check_duplicate_trips
 
-                    existing = conn.execute(select(requests.c.invoice_number, requests.c.dtr_data).where(
-                        requests.c.created_by == owner, requests.c.report_scope != "Expense",
-                        requests.c.is_archived.is_(False), requests.c.status != "Cancelled",
-                    )).mappings()
-                    check_duplicate_trips(records, existing)
+                    if review_approved is not None:
+                        check_duplicate_trips(records, ())
+                        self._check_entry_review(conn, records, owner, review_approved)
+                    else:
+                        existing = conn.execute(select(requests.c.invoice_number, requests.c.dtr_data).where(
+                            requests.c.created_by == owner, requests.c.report_scope != "Expense",
+                            requests.c.is_archived.is_(False), requests.c.status != "Cancelled",
+                        )).mappings()
+                        check_duplicate_trips(records, existing)
                     self._create_many(conn, records)
         except IntegrityError:
             if expected is None:
@@ -582,14 +639,7 @@ class RequestStore(SettlementStore):
             if any(key not in copies or key not in expected_versions for key in selected):
                 raise ValueError('Selection is no longer a duplicate copy. No records were deleted.')
             for key in selected:
-                row = copies[key]
-                dtr = json.loads(row.get('dtr_data') or '{}')
-                dtr['_deleted_previous_status'] = row.get('status') or 'Submitted'
-                values = {'is_archived':True, 'status':'Cancelled', 'dtr_data':json.dumps(dtr, default=str),
-                          'updated_at':dt.datetime.now()}
-                self._insert_revision(conn, key, row, 'before_dashboard_duplicate_delete', user)
-                conn.execute(update(requests).where(requests.c.request_number == key).values(**values))
-                self._insert_revision(conn, key, {**row, **values}, 'dashboard_duplicate_delete', user)
+                self._archive_duplicate(conn, copies[key], 'dashboard_duplicate_delete', user)
         return len(selected)
 
     def delete_request(self, request_number):

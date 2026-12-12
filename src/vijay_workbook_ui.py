@@ -9,6 +9,8 @@ import pandas as pd
 import streamlit as st
 
 from .number_format import format_inr
+from .entry_duplicates import EntryDuplicateReview
+from .entry_duplicate_ui import REVIEW_KEY, review_entry_duplicates
 from .vijay_workbook import FIELDS, prepare_row, read_workbook
 
 
@@ -66,9 +68,13 @@ def render_workbook(store, owner, make_payload):
     if owner != 'Vijay':
         return
 
-    def save(draft, records=None):
+    def save(draft, records=None, *, review_approved=None):
         version, _ = st.session_state[STATE]
-        st.session_state[STATE] = (store.save_workbook_draft(owner, version, draft, records), draft)
+        if review_approved is None:
+            updated = store.save_workbook_draft(owner, version, draft, records)
+        else:
+            updated = store.save_workbook_draft(owner, version, draft, records, review_approved=review_approved)
+        st.session_state[STATE] = (updated, draft)
 
     if STATE not in st.session_state:
         st.session_state[STATE] = store.load_workbook_draft(owner)
@@ -218,12 +224,30 @@ def render_workbook(store, owner, make_payload):
             ):
                 slot.markdown(f'<div class="vw-total"><small>{label}</small><strong>{format_inr(value)}</strong></div>',
                               unsafe_allow_html=True)
-            if send.button('Send to Records', icon=':material/database:', type='primary', width='stretch',
-                           disabled=published or bool(errors) or bool(error)):
+            def publish(payloads, version, approved):
+                if st.session_state[STATE][0] != version:
+                    st.error('The workbook changed. Close this review and send the workbook again.')
+                    return
                 try:
-                    save({**draft, 'published': True}, prepared)
+                    save({**draft, 'published': True}, payloads, review_approved=approved)
+                except EntryDuplicateReview as exc:
+                    st.session_state[REVIEW_KEY] = {
+                        'user': owner, 'payloads': payloads, 'groups': exc.groups, 'version': version,
+                    }
+                    st.rerun()
                 except Exception as exc:
                     LOGGER.info('Workbook publish failed with %s', type(exc).__name__)
                     st.error(str(exc) if isinstance(exc, ValueError) else 'Could not send the workbook. Try again.')
                 else:
+                    st.session_state.pop(REVIEW_KEY, None)
                     st.rerun()
+
+            if send.button('Send to Records', icon=':material/database:', type='primary', width='stretch',
+                           disabled=published or bool(errors) or bool(error)):
+                publish(prepared, st.session_state[STATE][0], {})
+
+    review = st.session_state.get(REVIEW_KEY)
+    if review and 'version' in review:
+        review_entry_duplicates(store, owner, lambda approved: publish(
+            review['payloads'], review['version'], approved,
+        ))

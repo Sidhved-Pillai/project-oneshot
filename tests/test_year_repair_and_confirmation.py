@@ -42,17 +42,18 @@ def dialog_app():
     source='''
 import streamlit as st
 import datetime as dt
+from src.entry_duplicate_ui import REVIEW_KEY
+from src.entry_duplicates import EntryDuplicateReview
+from sqlalchemy.exc import SQLAlchemyError
 current_user='Nitish'
 clean_text=lambda value: str(value or '').strip()
 st.session_state.setdefault('_saved',[])
 class Store:
-    def create_trip(self,payload,duplicate_check):
-        assert not duplicate_check([])
+    def create_trip(self,payload,approved):
+        assert not approved
         st.session_state['_saved'].append(payload)
         return 'REQ1'
 store=Store()
-user_invoice_duplicates=lambda *args:[]
-user_lr_duplicates=lambda *args:[]
 audit_action=lambda *args:None
 request_label=lambda *args:'Trip'
 '''+ '\n'.join(ast.unparse(n) for n in selected)+'''

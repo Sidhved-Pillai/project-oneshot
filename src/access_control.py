@@ -1,3 +1,4 @@
+LIMITED_RECORD_BRANCH = {"Nitish": "Pune", "Gopal": "Pune", "Manish": "Wada", "Vijay": "Andheri", "Ashok": "Vadodara"}
 PRIVATE_RECORD_USERS = {"Manish", "Vijay"}
 FULL_DELETE_USERS = {"Sid", "Ajit", "Shyam"}
 SELF_DELETE_USERS = {"Ashok", "Manish", "Nikhat", "Nitish", "Vijay"}

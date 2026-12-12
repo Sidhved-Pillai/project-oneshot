@@ -43,7 +43,13 @@ def changes(before, after):
 
 def event_data(row):
     data = object_value(row.get('details', ''))
-    return data if isinstance(data, dict) else {'message': str(data or '')}
+    if not isinstance(data, dict):
+        return {'message': str(data or '')}
+    for key in ('before', 'after'):
+        if key in data:
+            snapshot = object_value(data[key])
+            data[key] = snapshot if isinstance(snapshot, dict) else None
+    return data
 
 
 def category(row):

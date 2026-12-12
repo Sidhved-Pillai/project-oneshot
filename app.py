@@ -1,7 +1,7 @@
 import datetime as dt
 from contextlib import nullcontext
 from html import escape
-from src.sid_entry_design_v4 import render_sid_styles, render_sid_header, section_heading, PATHS
+from src.sid_entry_design_v5 import render_sid_styles, render_sid_header, section_heading, PATHS
 from src.ajit_payment_design import render_ajit_payment_styles
 from src.ajit_navigation import render_ajit_navigation_styles
 from src.mobile_resume import render_mobile_resume_styles
@@ -27,7 +27,8 @@ from src.ai_intake_v6 import extract_intake, merge_same_trip_intake_rows, should
 from src.case_jar import bisleri_invoice_candidates, bisleri_invoice_quantities, case_jar_totals, is_bisleri_invoice
 from src.invoice_recovery_v4 import PRIORITY_FIELDS, scan_context, recover_entry_fields
 from src.pending_payments_v22 import render_pending_payments
-from src.trip_notes_v2 import RequestStore, render_trip_note_control, trip_note_styles
+from src.entry_duplicate_store import RequestStore
+from src.trip_notes_v2 import render_trip_note_control, trip_note_styles
 from src.business_memory import build_business_memory, recall
 from src.config import ROOT
 from src.entry_finance import advance_summary, diesel_expense
@@ -36,7 +37,7 @@ from src.entry_state import (
     reconcile_trip_evidence, remember_trip_autofill, trip_field_values,
 )
 from src.expense_linking import link_expenses_to_trips
-from src.invoice_numbers_v5 import combined_invoice_number, normalized_invoice_numbers, reconcile_sequential_invoice_series, user_invoice_duplicates, verified_bisleri_invoice_numbers, invoice_identifier_tokens
+from src.invoice_numbers_v5 import combined_invoice_number, normalized_invoice_numbers, reconcile_sequential_invoice_series, verified_bisleri_invoice_numbers, invoice_identifier_tokens
 from src.invoice_display import dtr_invoice_text
 from src.number_format import format_inr, indian_number
 from src.expense_periods import PERIOD_EXPENSE_CATEGORIES, allocate_expenses_for_period, expense_periods, normalize_period, serialize_period
@@ -88,7 +89,10 @@ from src.member_sessions import signing_key, issue_member_session, restore_membe
 from src.branch_names import canonical_branch as normalized_branch_name
 from src.batched_records_v11 import render_filters, filter_identifiers
 from src.operational_dates_v2 import OPERATIONS_START
-from src.vijay_workbook_ui import render_workbook
+from src.vijay_workbook_ui_v2 import render_workbook
+from src.access_control_v2 import LIMITED_RECORD_BRANCH
+from src.entry_duplicate_ui import REVIEW_KEY, review_entry_duplicates
+from src.entry_duplicates import EntryDuplicateReview, matching_entry_groups
 from src.vijay_finance import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers
 from src.records_filter_url import encode_filters
 from src.records_refresh import replace_saved_record
@@ -98,14 +102,14 @@ from src.dialog_browser_v4 import explicit_close_script, saved_record_script, cl
 
 load_dotenv(ROOT / ".env")
 APP_LOGO = ROOT / 'assets' / 'logo-icon.png'
-st.set_page_config(page_title="Project Oneshot", page_icon=str(APP_LOGO), layout="wide")
+st.set_page_config(page_title="Oneshot", page_icon=str(APP_LOGO), layout="wide")
 st.markdown(
     '<style>[data-testid="stToolbar"], [data-testid="stAppToolbar"], '
     '[data-testid="stDecoration"], #MainMenu {display:none !important;}</style>',
     unsafe_allow_html=True,
 )
 hide_manage_app()
-STORE_INTERFACE_VERSION = 46
+STORE_INTERFACE_VERSION = 47
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
 NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]
@@ -133,7 +137,6 @@ SPECIAL_MEMBERS = {"Sid", "Ajit", "Vinod", "Nikhil", "Shyam", "Nikhat"}
 EXPENSE_RECORD_SUMMARY_USERS = {"Nikhat", "Shyam", "Sid", "Vinod", "Nikhil", "Ajit"}
 PNL_MEMBERS = {"Sid", "Ajit", "Vinod", "Nikhil"}
 AUDITED_MEMBERS = {"Ajit", "Nikhat", "Shyam"}
-LIMITED_RECORD_BRANCH = {"Nitish": "Pune", "Gopal": "Pune", "Manish": "Wada", "Vijay": "Andheri", "Ashok": "Vadodara"}
 ASCII_BOLD = str.maketrans(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
     "𝗔𝗕𝗖𝗗𝗘𝗙𝗚𝗛𝗜𝗝𝗞𝗟𝗠𝗡𝗢𝗣𝗤𝗥𝗦𝗧𝗨𝗩𝗪𝗫𝗬𝗭𝗮𝗯𝗰𝗱𝗲𝗳𝗴𝗵𝗶𝗷𝗸𝗹𝗺𝗻𝗼𝗽𝗾𝗿𝘀𝘁𝘂𝘃𝘄𝘅𝘆𝘇𝟬𝟭𝟮𝟯𝟰𝟱𝟲𝟳𝟴𝟵",
@@ -616,7 +619,7 @@ def require_authentication():
     [data-testid="InputInstructions"]{display:none!important}
     [data-testid="stFormSubmitButton"] button{width:100%;min-height:44px;border:0;border-radius:999px;color:#fff;background:#0071e3;font-weight:700}
     </style>
-    <div class="login-heading"><h1>Project Oneshot</h1><p>Enter the member access code to continue.</p></div>
+    <div class="login-heading"><h1>Oneshot</h1><p>Enter the member access code to continue.</p></div>
     """, unsafe_allow_html=True)
     with st.form("special_member_login"):
         access_code = st.text_input("4, 5 or 6-digit access code", type="password", max_chars=6, key="special_access_code")
@@ -650,30 +653,6 @@ def unpack(value):
         return json.loads(value or "{}")
     except (TypeError, json.JSONDecodeError):
         return {}
-
-
-def user_lr_duplicates(records, user_name, lr_value):
-    """Find the user's active records with the same normalized LR number.
-
-    This stays in the app module so a Streamlit hot reload does not depend on
-    a newly exported helper appearing in an already-cached support module.
-    """
-    entered = re.sub(r"[^a-z0-9]", "", clean_text(lr_value).casefold())
-    if not entered:
-        return []
-    matches = []
-    for record in records or []:
-        if clean_text(record.get("created_by")) != clean_text(user_name):
-            continue
-        if clean_text(record.get("status")).casefold() == "cancelled":
-            continue
-        if record.get('is_archived'):
-            continue
-        saved_value = record.get("lr_number") or unpack(record.get("dtr_data")).get("LR No.")
-        saved = re.sub(r"[^a-z0-9]", "", clean_text(saved_value).casefold())
-        if saved == entered:
-            matches.append(record)
-    return matches
 
 
 def request_label(row_or_number, date=None):
@@ -1268,7 +1247,7 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
                 'beneficiary_account_number','beneficiary_ifsc_code','diesel_pump_name','card_name','repair_reason')})
             v.update({field: 0 for field in ('revenue','transporter_freight','rtgs_advance','cash_advance',
                 'upi','diesel_advance','billtee','toll_expense','repairs_maintenance')})
-            v.update({'branch':'', 'simplified':True, 'has_duplicate_identifiers':False})
+            v.update({'branch':'', 'simplified':True})
             if layout_targets is not None:
                 layout_targets['save'] = st
             return v
@@ -1281,7 +1260,6 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
         lr_key = f"{prefix}_lr_number"
         if current_user != 'Vijay':
             v["lr_number"] = c1.text_input("LR number", key=lr_key, placeholder="e.g., LR-12234")
-        invoice_keys = []
         saint_gobain = 'saintgobain' in re.sub(r'[^a-z]', '', clean_text(v.get('company_name')).lower())
         bisleri_count = 0
         if current_user != "Vijay" and "bisleri" in v["company_name"].casefold():
@@ -1296,7 +1274,6 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
             invoice_values = []
             for index in range(invoice_slots):
                 key = f"{prefix}_invoice_number" if index == 0 else f"{prefix}_invoice_number_{index + 1}"
-                invoice_keys.append(key)
                 if not bisleri_slots and index < len(extracted_invoices) and not clean_text(st.session_state.get(key)):
                     st.session_state[key] = extracted_invoices[index]
                 if saint_gobain or bisleri_slots:
@@ -1312,39 +1289,11 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
                     clean_text(value).upper() for value in invoice_values
                 }) != bisleri_slots
         else:
-            invoice_keys.append(f"{prefix}_invoice_number")
-            v["invoice_number"] = c2.text_input("Invoice number *", key=invoice_keys[0], placeholder="e.g., INV-10595976")
+            v["invoice_number"] = c2.text_input("Invoice number *", key=f"{prefix}_invoice_number", placeholder="e.g., INV-10595976")
         if current_user == 'Vijay':
             st.session_state[lr_key] = v['invoice_number']
             c1.text_input('LR number', key=lr_key, disabled=True, help='Automatically follows the invoice number.')
             v['lr_number'] = v['invoice_number']
-        duplicate_lrs = user_lr_duplicates(normalization_rows, current_user, v["lr_number"])
-        invoice_duplicates_by_key = {
-            key: user_invoice_duplicates(normalization_rows, current_user, st.session_state.get(key))
-            for key in invoice_keys
-        }
-        duplicate_invoices = []
-        for matches in invoice_duplicates_by_key.values():
-            for match in matches:
-                if match not in duplicate_invoices:
-                    duplicate_invoices.append(match)
-        if duplicate_lrs:
-            labels = ", ".join(request_label(row) for row in duplicate_lrs[:3])
-            c1.error(f"This LR number already exists in {labels}. Search it in Records to review its saved date; do not create another copy.", icon="🚫")
-        if duplicate_invoices:
-            labels = ", ".join(request_label(row) for row in duplicate_invoices[:3])
-            c2.error(f"This invoice number already exists in {labels}. Search it in Records to review its saved date; do not create another copy.", icon="🚫")
-        invalid_keys = ([lr_key] if duplicate_lrs else []) + [
-            key for key, matches in invoice_duplicates_by_key.items() if matches
-        ]
-        if invalid_keys:
-            selectors = ",".join(f'.st-key-{key} [data-baseweb="input"]' for key in invalid_keys)
-            st.markdown(
-                f"<style>{selectors}{{border:1px solid #dc2626!important;border-radius:.5rem;"
-                "box-shadow:0 0 0 1px #dc2626!important}}</style>",
-                unsafe_allow_html=True,
-            )
-        v["has_duplicate_identifiers"] = bool(duplicate_lrs or duplicate_invoices)
     with vehicle_panel if sid_preview else nullcontext():
         st.markdown(section_heading("Vehicle Information", "truck") if sid_preview else "#### 2. Vehicle information", unsafe_allow_html=sid_preview)
         c1, c2, c3 = st.columns(3)
@@ -2028,7 +1977,7 @@ div[data-testid="stMetric"]{background:linear-gradient(145deg,#f8fbff,#eef6ff);b
 [class*="st-key-balance_"] button:disabled,[class*="st-key-upi_"] button:disabled{opacity:.45!important}
 [class*="st-key-received_"] button:disabled{opacity:.65!important}
 </style>
-<div class="app-hero"><div class="brand-row"><img class="brand-mark" src="APP_LOGO_DATA" alt="Project Oneshot logo" style="object-fit:contain"/><div><div class="brand">Project <span>Oneshot</span></div><div class="subtitle">One record. Every operations report.</div></div></div><div class="status-pill"><span class="status-dot"></span>WORKSPACE READY</div></div>
+<div class="app-hero"><div class="brand-row"><img class="brand-mark" src="APP_LOGO_DATA" alt="Oneshot logo" style="object-fit:contain"/><div><div class="brand"><span>Oneshot</span></div><div class="subtitle">One record. Every operations report.</div></div></div><div class="status-pill"><span class="status-dot"></span>WORKSPACE READY</div></div>
 """.replace('APP_LOGO_DATA', 'data:image/png;base64,' + base64.b64encode(APP_LOGO.read_bytes()).decode('ascii')), unsafe_allow_html=True)
 if current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam", "Nikhat", "Vinod", "Nikhil"}:
     render_sid_styles()
@@ -2127,7 +2076,7 @@ else:
     new_tab, expense_tab, records_tab, reports_tab, logs_tab = st.tabs(tab_names, default=remembered_tab(tab_names))
 components.html(tab_persistence_script(current_user), height=0, scrolling=False)
 
-def finish_trip_save(payload, generation):
+def finish_trip_save(payload, generation, approved=None):
     empty_vehicle = payload.get('company_name') == 'Empty Vehicle'
     if not empty_vehicle and not clean_text(payload.get('invoice_number')):
         st.error('Invoice number is required before saving a trip.')
@@ -2138,15 +2087,23 @@ def finish_trip_save(payload, generation):
     if payload.get('created_by') != current_user:
         raise ValueError('The signed-in user changed. Reopen the entry before saving.')
 
-    def has_duplicates(latest):
-        return (user_invoice_duplicates(latest, current_user, payload.get('invoice_number'))
-                or user_lr_duplicates(latest, current_user, payload.get('dtr_data', {}).get('LR No.')))
-
     try:
-        saved = store.create_trip(payload, has_duplicates)
+        saved = store.create_trip(payload, approved)
+    except EntryDuplicateReview as exc:
+        st.session_state.pop('_trip_date_confirmation', None)
+        st.session_state[REVIEW_KEY] = {
+            'user': current_user, 'payloads': [payload], 'groups': exc.groups,
+            'generation': generation, 'date_confirmed': True,
+        }
+        st.rerun()
+        return
     except ValueError as exc:
         st.error(str(exc))
         return
+    except SQLAlchemyError:
+        st.error('Could not save the entry. Please try again.')
+        return
+    st.session_state.pop(REVIEW_KEY, None)
     st.session_state.pop('_trip_date_confirmation', None)
     st.session_state['saved_entry_notice'] = f"Saved {request_label(saved, payload['trip_date'])}. Ready for another entry."
     st.session_state['reset_trip_form'] = True
@@ -2159,13 +2116,13 @@ def dismiss_trip_month():
 
 
 @st.dialog('Confirm entry date', on_dismiss=dismiss_trip_month)
-def confirm_trip_month(payload, generation):
+def confirm_trip_month(payload, generation, approved=None):
     st.write(f"The date is set as {payload['trip_date']:%d %B %Y}. Are you sure you want to proceed?")
     if payload['trip_date'] > dt.date.today():
         st.warning('This is a future date. Check the day and month before saving.')
     yes, no = st.columns(2)
     if yes.button('Yes', type='primary', key='confirm_outside_month_yes'):
-        finish_trip_save(payload, generation)
+        finish_trip_save(payload, generation, approved)
     if no.button('No', key='confirm_outside_month_no'):
         dismiss_trip_month()
         st.rerun()
@@ -2257,7 +2214,7 @@ def render_new_entry():
             else:
                 save_disabled = (not values['branch'] or not values['company_name']
                                  or not values['vehicle_number'] or missing_invoice or repair_reason_missing
-                                 or values['has_duplicate_identifiers'] or invalid_operational_date
+                                 or invalid_operational_date
                                  or values['invalid_new_company'])
             save_target = layout_targets['save'] if current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"} else st
             if save_target.button("Save and Add Another" if current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"} else "Save and Another Entry", type="primary", disabled=save_disabled, key=f"{entry_prefix}_save", use_container_width=current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"}):
@@ -2266,8 +2223,38 @@ def render_new_entry():
                     st.session_state['_trip_date_confirmation'] = (payload, entry_generation)
                 else:
                     finish_trip_save(payload, entry_generation)
+            elif (
+                not save_disabled and not empty_vehicle and values.get('revenue') is not None
+                and values.get('from_location') and values.get('to_location')
+                and st.query_params.get('oneshot_tab', 'New Entry') == 'New Entry'
+                and not st.session_state.get(REVIEW_KEY) and not st.session_state.get('_trip_date_confirmation')
+            ):
+                identifiers = (entry_generation, values['invoice_number'], values.get('lr_number'))
+                if st.session_state.get('_entry_duplicate_prompt') != identifiers:
+                    probe = {'company_name': values['company_name'], 'invoice_number': values['invoice_number'],
+                             'lr_number': values.get('lr_number'), 'created_by': current_user}
+                    groups = matching_entry_groups([probe], normalization_rows, current_user)
+                    if groups:
+                        payload = {**trip_payload(values, files, invoice_filename), 'created_by': current_user}
+                        st.session_state['_entry_duplicate_prompt'] = identifiers
+                        st.session_state[REVIEW_KEY] = {
+                            'user': current_user, 'payloads': [payload], 'groups': groups,
+                            'generation': entry_generation, 'date_confirmed': False,
+                        }
         if confirmation := st.session_state.get('_trip_date_confirmation'):
             confirm_trip_month(*confirmation)
+        elif review := st.session_state.get(REVIEW_KEY):
+            if review.get('generation') == entry_generation:
+                def continue_entry(approved):
+                    payload = review['payloads'][0]
+                    if not review['date_confirmed'] and entry_date_requires_confirmation(payload['trip_date'], dt.date.today()):
+                        st.session_state.pop(REVIEW_KEY, None)
+                        st.session_state['_trip_date_confirmation'] = (payload, entry_generation, approved)
+                        st.rerun()
+                    else:
+                        finish_trip_save(payload, entry_generation, approved)
+
+                review_entry_duplicates(store, current_user, continue_entry)
 
 if new_tab is not None:
     with new_tab:

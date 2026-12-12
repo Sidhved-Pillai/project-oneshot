@@ -106,7 +106,7 @@ def render_logs(rows, store):
         rows = loaded
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
     title, dates = st.columns([3, 1.2], vertical_alignment='center')
-    title.markdown(f'<div class="audit-title"><i>{icon("history")}</i><div><h1>Logs</h1><p>Track all activities, edits and changes in OneShot.</p></div></div>', unsafe_allow_html=True)
+    title.markdown(f'<div class="audit-title"><i>{icon("history")}</i><div><h1>Logs</h1><p>Track all activities, edits and changes in Oneshot.</p></div></div>', unsafe_allow_html=True)
     period = dates.date_input('Activity dates', value=(today.replace(day=1), today), key='audit_dates', format='DD/MM/YYYY', label_visibility='collapsed')
     with st.container(key='audit_filters'):
         cols = st.columns([1, 1, 1, 2])

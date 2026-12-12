@@ -1,6 +1,6 @@
-# Project Oneshot
+# Oneshot
 
-Project Oneshot is a shared AI-assisted logistics workflow app for Billtee. Any authorized operations user can capture a trip or direct expense once, review the populated form, retain its evidence, edit it later, and generate DTR, bank-format RTGS, or P&L reports by date range.
+Oneshot is a shared AI-assisted logistics workflow app for Billtee. Any authorized operations user can capture a trip or direct expense once, review the populated form, retain its evidence, edit it later, and generate DTR, bank-format RTGS, or P&L reports by date range.
 
 Missing or uncertain values remain blank and flagged for later completion in Requests. DTR requests retain the full operational field set, including LR, invoice, freight, UPI, diesel, revenue, damages and remarks. RTGS requests retain the exact 28-column consolidated-report field set. Uploaded evidence and instructions are sent to the configured Google Gemini model during extraction, so every generated row must be reviewed before saving.
 

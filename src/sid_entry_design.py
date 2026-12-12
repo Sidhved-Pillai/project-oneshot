@@ -22,7 +22,7 @@ def render_sid_header(logo, user):
     image = base64.b64encode(logo.read_bytes()).decode('ascii')
     name = escape(str(user).strip())
     initial = escape(str(user).strip()[:1].upper())
-    st.markdown(f'''<div class="sid-topbar"><div class="sid-brand"><img src="data:image/png;base64,{image}" alt="OneShot"/><div><strong>Project <b>OneShot</b></strong><small>One record. Every operations report.</small></div></div><div class="sid-user" aria-label="Signed in as {name}"><span class="sid-user-avatar" aria-hidden="true">{initial}</span><span class="sid-user-name">{name}</span></div></div>''', unsafe_allow_html=True)
+    st.markdown(f'''<div class="sid-topbar"><div class="sid-brand"><img src="data:image/png;base64,{image}" alt="Oneshot"/><div><strong><b>Oneshot</b></strong><small>One record. Every operations report.</small></div></div><div class="sid-user" aria-label="Signed in as {name}"><span class="sid-user-avatar" aria-hidden="true">{initial}</span><span class="sid-user-name">{name}</span></div></div>''', unsafe_allow_html=True)
 
 
 def render_sid_styles():
