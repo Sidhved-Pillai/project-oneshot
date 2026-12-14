@@ -18,8 +18,8 @@ def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
     workbook = Workbook()
     workbook.active.append([
         'Sr. No.', 'Date', 'Invoice No.', 'Vehicle No.', 'From', 'Customer Name',
-        'To', 'Vehicle Capacity', 'Case', 'Jar', 'Revenue Freight', 'Diesel Amount',
-        'RTGS', 'Toll', 'Unloading expense', 'Repairs & Maintence',
+        'To', 'Vehicle Capacity', 'Case', 'Jar', 'Revenue Freight', 'Deisel Amount',
+        'RTGS', 'Toll', 'Unloading expense', 'Repair & Maintaence',
     ])
     workbook.active.append([
         1, dt.date(2026, 11, 10), 'VJ-0001', 'MH04HD4001', 'Andheri', 'Test Customer',
@@ -52,7 +52,11 @@ def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
     assert trip['amount'] == 370 and trip['balance_amount'] == 630
     assert expense['amount'] == 60 and expense['invoice_number'] == 'VJ-0001'
     assert json.loads(expense['dtr_data'])['categories']['Repair and maintenance'] == 60
-    assert next(button for button in app.button if button.label == 'Send to Records').disabled
+    assert any(message.value == '2 records saved in Records.' for message in app.success)
+    assert not any(button.label == 'Send to Records' for button in app.button)
+    assert store.load_workbook_draft('Vijay') == (None, None)
+    new_entry = next(tab for tab in app.tabs if tab.label == 'New Entry')
+    assert len(new_entry.get('file_uploader')) == 1
 
     reports = AppTest.from_string(report_source(path)).run()
     apply(reports, 'DTR')

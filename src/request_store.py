@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy import (
     Boolean, Column, Date, DateTime, ForeignKey, Integer, LargeBinary, MetaData, Numeric,
-    String, Table, Text, bindparam, create_engine, delete, false, func, insert, inspect, literal, select, text, union_all, update,
+    String, Table, Text, bindparam, case, create_engine, delete, false, func, insert, inspect, literal, select, text, union_all, update,
 )
 
 from .config import DATA
@@ -392,6 +392,35 @@ class RequestStore(SettlementStore):
     def _create_many(self, conn, values_list):
         return [self._create_record(conn, values) for values in values_list]
 
+    def _create_workbook_records(self, conn, records):
+        """Insert workbook rows and their audit trail in batches within one transaction."""
+        by_columns = {}
+        for record in records:
+            clean = self._clean_values(record)
+            by_columns.setdefault(tuple(sorted(clean)), []).append(clean)
+
+        for group in by_columns.values():
+            for offset in range(0, len(group), 100):
+                batch = group[offset:offset + 100]
+                inserted = conn.execute(insert(requests).returning(requests.c.id, requests.c.trip_date), batch)
+                numbers = {row.id: f"REQ-{row.trip_date:%Y%m}-{row.id:06d}" for row in inserted}
+                saved = conn.execute(update(requests).where(requests.c.id.in_(numbers))
+                    .values(request_number=case(numbers, value=requests.c.id))
+                    .returning(*REQUEST_METADATA_COLUMNS)).mappings().all()
+                revisions = conn.execute(insert(record_revisions).returning(
+                    record_revisions.c.request_number, record_revisions.c.id), [
+                    {"request_number": row["request_number"], "batch_id": row.get("batch_id"),
+                     "report_scope": row["report_scope"], "snapshot": self._revision_snapshot(row),
+                     "change_source": "initial", "edited_by": row["created_by"]}
+                    for row in saved
+                ])
+                revision_ids = {row.request_number: row.id for row in revisions}
+                conn.execute(insert(activity_logs), [
+                    self._revision_activity(row["request_number"], row, "initial", row["created_by"],
+                                            revision_ids[row["request_number"]], None)
+                    for row in saved
+                ])
+
     def load_workbook_draft(self, owner):
         with self.engine.connect() as conn:
             row = conn.execute(select(workbook_drafts).where(workbook_drafts.c.owner == owner)).mappings().first()
@@ -433,7 +462,7 @@ class RequestStore(SettlementStore):
                             requests.c.is_archived.is_(False), requests.c.status != "Cancelled",
                         )).mappings()
                         check_duplicate_trips(records, existing)
-                    self._create_many(conn, records)
+                    self._create_workbook_records(conn, records)
         except IntegrityError:
             if expected is None:
                 raise ValueError("A workbook was opened in another session. Reload the page to continue.") from None
@@ -543,20 +572,27 @@ class RequestStore(SettlementStore):
             change_source=change_source, edited_by=edited_by,
         ))
         if not change_source.startswith('before_'):
-            after = json.loads(self._revision_snapshot({**values, 'request_number': request_number}))
-            action = ('Deleted record' if after.get('is_archived') or after.get('status') == 'Cancelled'
-                      else 'Created record' if previous is None else 'Updated record')
-            from .audit_view import object_value
-            dtr = object_value(after.get('dtr_data'))
-            dtr = dtr if isinstance(dtr, dict) else {}
-            summary = {key: after.get(key) for key in ('request_number', 'report_scope', 'trip_date',
-                'branch', 'vehicle_number', 'invoice_number', 'expense_type', 'beneficiary_name')}
-            summary['lr_number'] = dtr.get('LR No.', '')
-            conn.execute(insert(activity_logs).values(user_name=edited_by or values.get('created_by') or 'System',
-                action=action, request_number=request_number,
-                details=json.dumps({'audit_version': 1, 'source': change_source, 'message': change_source,
-                                    'revision_id': inserted.inserted_primary_key[0], 'previous_revision_id': previous,
-                                    'after': summary}, default=str)))
+            conn.execute(insert(activity_logs).values(**self._revision_activity(
+                request_number, values, change_source, edited_by, inserted.inserted_primary_key[0], previous,
+            )))
+
+    def _revision_activity(self, request_number, values, change_source, edited_by, revision_id, previous):
+        after = json.loads(self._revision_snapshot({**values, 'request_number': request_number}))
+        action = ('Deleted record' if after.get('is_archived') or after.get('status') == 'Cancelled'
+                  else 'Created record' if previous is None else 'Updated record')
+        from .audit_view import object_value
+        dtr = object_value(after.get('dtr_data'))
+        dtr = dtr if isinstance(dtr, dict) else {}
+        summary = {key: after.get(key) for key in ('request_number', 'report_scope', 'trip_date',
+            'branch', 'vehicle_number', 'invoice_number', 'expense_type', 'beneficiary_name')}
+        summary['lr_number'] = dtr.get('LR No.', '')
+        return {
+            'user_name': edited_by or values.get('created_by') or 'System',
+            'action': action, 'request_number': request_number,
+            'details': json.dumps({'audit_version': 1, 'source': change_source, 'message': change_source,
+                                   'revision_id': revision_id, 'previous_revision_id': previous,
+                                   'after': summary}, default=str),
+        }
 
     def get(self, request_number):
         with self.engine.connect() as conn:

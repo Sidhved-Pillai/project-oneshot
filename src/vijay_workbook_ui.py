@@ -82,6 +82,8 @@ def render_workbook(store, owner, make_payload):
     st.html(Path(__file__).with_name('vijay_workbook.css'))
     with st.container(key='vijay_workbook'):
         if draft is None:
+            if count := st.session_state.pop('vijay_workbook_saved_count', None):
+                st.success(f'{count:,} records saved in Records.')
             if job := st.session_state.get('vijay_workbook_job'):
                 with st.container(key='vijay_processing'):
                     _heading('Processing Your <em>Invoice Sheet</em>',
@@ -238,7 +240,8 @@ def render_workbook(store, owner, make_payload):
                     st.error('The workbook changed. Close this review and send the workbook again.')
                     return
                 try:
-                    save({**draft, 'published': True, 'record_count': len(payloads)}, payloads, review_approved=approved)
+                    with st.spinner('Saving to Records…'):
+                        save(None, payloads, review_approved=approved)
                 except EntryDuplicateReview as exc:
                     st.session_state[REVIEW_KEY] = {
                         'user': owner, 'payloads': payloads, 'groups': exc.groups, 'version': version,
@@ -249,6 +252,8 @@ def render_workbook(store, owner, make_payload):
                     st.error(str(exc) if isinstance(exc, ValueError) else 'Could not send the workbook. Try again.')
                 else:
                     st.session_state.pop(REVIEW_KEY, None)
+                    st.session_state.pop(base_key, None)
+                    st.session_state['vijay_workbook_saved_count'] = len(payloads)
                     st.rerun()
 
             if send.button('Send to Records', icon=':material/database:', type='primary', width='stretch',

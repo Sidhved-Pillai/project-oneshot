@@ -34,8 +34,8 @@ HEADERS = {header_key(field): field for field in FIELDS}
 HEADERS.update({
     'type': 'Own / Outside', 'capacity': 'Vehicle Capacity', 'vehicleno': 'Vehicle Number',
     'invoiceno': 'Invoice Number', 'lrno': 'LR Number', 'revenue': 'Revenue Freight',
-    'dieselamount': 'Diesel', 'toll': 'Toll Expense',
-    'repairsmaintence': 'Repairs & Maintenance', 'repairsmaintenence': 'Repairs & Maintenance',
+    'dieselamount': 'Diesel', 'deiselamount': 'Diesel', 'toll': 'Toll Expense',
+    'repairmaintaence': 'Repairs & Maintenance', 'repairsmaintence': 'Repairs & Maintenance', 'repairsmaintenence': 'Repairs & Maintenance',
 })
 # The workbook has different columns for trip repairs and direct-expense repairs.
 HEADERS['repairsmaintenance'] = 'Repairs & Maintenance'
