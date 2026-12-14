@@ -126,3 +126,25 @@ def test_logout_handles_a_widget_change_in_the_same_rerun():
     assert 'recorded_action' not in app.session_state
     assert 'authenticated_user' not in app.session_state
     assert 'member_session' not in app.query_params
+
+
+def test_stale_reconnect_parameter_does_not_discard_a_fresh_login():
+    app = login_app()
+    app.query_params["member_session"] = "stale-token"
+    app.text_input[0].set_value("54321")
+    app.button[0].click().run()
+    assert not app.exception
+    assert app.session_state["authenticated_user"] == "Nitish"
+    assert app.query_params["member_session"] != "stale-token"
+
+
+def test_live_sessions_survive_module_reload_but_logout_still_revokes():
+    from importlib import reload
+    from src import member_sessions
+
+    key, codes = b"test-key", {"Nitish": "test-hash"}
+    token = member_sessions.issue_member_session("Nitish", key, codes)
+    reload(member_sessions)
+    assert member_sessions.restore_member_session(token, key, codes) == "Nitish"
+    member_sessions.revoke_member_session(token)
+    assert member_sessions.restore_member_session(token, key, codes) is None

@@ -17,8 +17,11 @@ def signing_key(configured):
 
 
 SESSION_LIFETIME_SECONDS = 7 * 24 * 60 * 60
-_sessions = {}
-_lock = Lock()
+# Streamlit can reload this module while serving other browser sessions.
+# Keep the live registry and its lock intact across an in-process reload.
+if "_sessions" not in globals():
+    _sessions = {}
+    _lock = Lock()
 
 
 def _now(now):

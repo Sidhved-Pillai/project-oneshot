@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.access_control import PRIVATE_RECORD_USERS, FULL_DELETE_USERS, SELF_DELETE_USERS, can_delete_record, can_view_record, can_view_trip_leaderboard
-from src.ai_intake_v7 import extract_intake, merge_same_trip_intake_rows, should_autofill_field
+from src.ai_intake_v8 import extract_intake, merge_same_trip_intake_rows, should_autofill_field
 from src.case_jar import bisleri_invoice_candidates, bisleri_invoice_quantities, case_jar_totals, is_bisleri_invoice
 from src.invoice_recovery_v4 import PRIORITY_FIELDS, scan_context, recover_entry_fields
 from src.pending_payments_v22 import render_pending_payments
@@ -55,9 +55,9 @@ from src.rtgs_report_v3 import RTGS_REVIEW_COLUMNS, export_rtgs, normalize_rtgs_
 from src.text_normalization_v2 import canonical_company, canonical_location, canonical_ownership, canonical_vehicle_capacity, plain_remark
 from src.transporter_profiles import VIJAY_FREIGHT_RATES, VIJAY_TRANSPORTER_PROFILES, canonical_transporter_name, resolve_vijay_vehicle_number, vijay_transporter_for_vehicle, vijay_transporter_freight, vijay_transporter_profile
 from src.vijay_locations import canonical_vijay_location
-from src.vijay_freight import (DEPOTS, apply_revenue_suggestion, freight_master, master_customer, normalize_origin,
+from src.vijay_freight import (DEPOTS, apply_revenue_suggestion, freight_amount, freight_master, master_customer, normalize_origin,
                               revenue_freight, saved_customers)
-from src.invoice_numbers import vijay_invoice_numbers
+from src.invoice_numbers import verified_bisleri_invoice_numbers, vijay_invoice_numbers
 from src.vehicle_normalization import canonical_vehicle_number
 from src.vehicle_placer import CANONICAL_VEHICLE_PLACERS, LOGIN_VEHICLE_PLACERS, canonical_vehicle_placer
 from src.company_brands import saint_gobain_brand
@@ -592,7 +592,11 @@ def require_authentication():
         st.session_state[TOKEN_KEY] = token
         return
     if token or st.query_params.get('ashok_session'):
-        end_member_session(expired=True)
+        # An old reconnect URL can arrive in the same rerun as a valid form
+        # submission. Remove its credentials without clearing the login widgets.
+        st.query_params.pop('member_session', None)
+        st.query_params.pop('ashok_session', None)
+        st.session_state['_session_expired'] = True
     if st.session_state.get('_session_expired'):
         st.info('Your session expired. Sign in again to continue.')
     st.markdown("""
@@ -769,6 +773,7 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
         return
     if mode == "ENTRY":
         st.session_state.pop(f"{prefix}_shipment_invoice_brand", None)
+        st.session_state.pop(f"{prefix}_bisleri_invoice_detected", None)
         if current_user != "Vijay":
             st.session_state.pop(f"{prefix}_evidence_hash", None)
     bisleri_invoices = []
@@ -829,13 +834,20 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
                 row = result.rows[0]
                 row.cases, row.jars = case_jar_totals(row.items)
             shipment_brand = None
-            if mode == "ENTRY" and result.rows:
+            bisleri_invoice_detected = False
+            if mode == "ENTRY" and result.rows and any(
+                item["mime_type"].startswith("image/") or item["mime_type"] == "application/pdf"
+                for item in files
+            ):
                 row = result.rows[0]
-                if getattr(row, "is_saint_gobain_invoice", False) and any(
-                    item["mime_type"].startswith("image/") or item["mime_type"] == "application/pdf"
-                    for item in files
-                ):
+                if getattr(row, "is_saint_gobain_invoice", False):
                     shipment_brand = saint_gobain_brand(row.company_name)
+                bisleri_invoice_detected = getattr(row, "is_bisleri_tax_invoice", False) and (
+                    "bisleri" in clean_text(row.company_name).casefold()
+                    or bool(verified_bisleri_invoice_numbers(
+                        [row.invoice_number, *row.invoice_numbers],
+                    ))
+                )
             if mode == "ENTRY" and current_user == "Vijay" and result.rows and not shipment_brand:
                 row = result.rows[0]
                 raw_invoice_candidates = [row.invoice_number, *row.invoice_numbers]
@@ -865,6 +877,8 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
                 st.warning('The expense date could not be read reliably. Select the date from the receipt before saving.')
         if mode == "ENTRY" and (bisleri_invoices or st.session_state.get(f"{prefix}_bisleri_invoices")):
             sync_bisleri_invoice_fields(st.session_state, prefix, bisleri_invoices)
+        if bisleri_invoice_detected:
+            st.session_state[f"{prefix}_bisleri_invoice_detected"] = True
         if shipment_brand:
             st.session_state[f"{prefix}_shipment_invoice_brand"] = shipment_brand
             company_key = f"{prefix}_company_name"
@@ -888,9 +902,11 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
             "beneficiary_name": "beneficiary", "vehicle_number": "vehicle",
         }
         for field, value in result.rows[0].model_dump().items():
-            if field in ("invoice_numbers", "items", "is_saint_gobain_invoice"):
+            if field in ("invoice_numbers", "items", "is_saint_gobain_invoice", "is_bisleri_tax_invoice"):
                 continue
             if field == "shipment_number" and not shipment_brand:
+                continue
+            if field == "unloading_charges" and not bisleri_invoice_detected:
                 continue
             if bisleri_invoices and field in ("invoice_number", "cases", "jars"):
                 continue
@@ -1020,6 +1036,8 @@ def trip_payload(v, files, invoice_filename=None):
     }
     if shipment := clean_text(v.get("shipment_number")):
         dtr["Shipment No."] = shipment
+    if v.get("unloading_charges") is not None:
+        dtr["Unloading Charges"] = v["unloading_charges"]
     if v.get('custom_company_name'):
         dtr['_custom_company_name'] = True
     if current_user == "Ashok":
@@ -1255,6 +1273,14 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
         saint_gobain = 'saintgobain' in re.sub(r'[^a-z]', '', clean_text(v.get('company_name')).lower())
         if has_upload and selected_company and selected_company == st.session_state.get(f"{prefix}_shipment_invoice_brand"):
             v["shipment_number"] = st.text_input("Shipment No. (Only for SG)", key=f"{prefix}_shipment_number")
+        if has_upload and st.session_state.get(f"{prefix}_bisleri_invoice_detected") and "bisleri" in selected_company.casefold():
+            unloading_key = f"{prefix}_unloading_charges"
+            parsed = freight_amount(st.session_state.get(unloading_key))
+            if unloading_key in st.session_state:
+                st.session_state[unloading_key] = parsed
+            v["unloading_charges"] = st.number_input(
+                "Unloading Charges", key=unloading_key, min_value=0.0, value=None,
+            )
         bisleri_count = 0
         if current_user != "Vijay" and "bisleri" in v["company_name"].casefold():
             bisleri_count = len(st.session_state.get(f"{prefix}_bisleri_invoices", []))
@@ -2162,7 +2188,7 @@ def render_new_entry():
         )
         if removed:
             retry_evidence(entry_prefix)
-            for field in ("shipment_invoice_brand", "shipment_number"):
+            for field in ("shipment_invoice_brand", "shipment_number", "bisleri_invoice_detected", "unloading_charges"):
                 key = f"{entry_prefix}_{field}"
                 st.session_state.pop(key, None)
                 edited.pop(key, None)

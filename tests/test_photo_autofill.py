@@ -105,7 +105,7 @@ def test_new_entry_clears_autofill_when_upload_is_removed(tmp_path, monkeypatch)
     row = DTRIntakeRow(company_name='Bisleri International Private Limited', branch='Pune',
                        vehicle_number='MH12AB1234', from_location='Pune', to_location='Wada',
                        invoice_number='INV-1', date='2026-10-01')
-    monkeypatch.setattr('src.ai_intake_v7.extract_intake', lambda *args: (SimpleNamespace(rows=[row]), None))
+    monkeypatch.setattr('src.ai_intake_v8.extract_intake', lambda *args: (SimpleNamespace(rows=[row]), None))
     uploads = []
     uploader = DeltaGenerator.file_uploader
 

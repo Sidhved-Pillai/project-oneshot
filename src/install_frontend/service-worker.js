@@ -1,4 +1,4 @@
-const CACHE = 'oneshot-install-v2';
+const CACHE = 'oneshot-install-v3';
 const HOME = new URL('index.html', self.registration.scope).href;
 const ASSETS = ['manifest.json?v=2', 'icon-192.png?v=2', 'icon-512.png?v=2',
   'icon-maskable-512.png?v=2', 'apple-touch-icon.png?v=2']

@@ -121,6 +121,8 @@ class UnifiedIntakeRow(BaseModel):
     delivery_address: str = ""
     lr_number: str = ""
     invoice_number: str = ""
+    is_bisleri_tax_invoice: bool = False
+    unloading_charges: Optional[float] = None
     is_saint_gobain_invoice: bool = False
     shipment_number: str = ""
     invoice_numbers: list[str] = Field(default_factory=list)
@@ -323,6 +325,11 @@ missing values and explain unclear readings in review_notes.
   Repeated table rows for one invoice are not extra invoices. Do not use Shipment No as an invoice.
   For example invoice numbers 9102085603 and 9102085604 belong to one trip and one shared LR.
 - Extract the explicitly printed Driver Name into driver_name. Do not substitute a transporter or buyer.
+- Set is_bisleri_tax_invoice to true only when an uploaded image or PDF shows a Bisleri invoice.
+  Leave it false for delivery challans, other supporting documents, and typed descriptions.
+  For that invoice, return unloading_charges only when a separately labelled Unloading Charge
+  amount is clearly printed. Do not use combined loading/unloading, freight, tax or invoice total.
+  Leave unloading_charges null when the amount is not explicitly printed.
 - For Bisleri invoices, extract EVERY product line separately into items, with the full printed
   description and printed Qty in qty. Never include a TOTAL row as an item. Use Qty, not Free Qty,
   MRP, pack size, rate, weight or taxable amount. Do not total or classify products yourself:

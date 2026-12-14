@@ -25,7 +25,7 @@
   </style>
 </head>
 <body>
-  <iframe id="workspace" title="Oneshot workspace" src="../../?embed=true"
+  <iframe id="workspace" title="Oneshot workspace"
     allow="camera; clipboard-write; fullscreen"></iframe>
   <section id="launch" role="status">
     <img src="apple-touch-icon.png?v=2" width="72" height="72" alt="">
@@ -37,27 +37,52 @@
   <script>
     const workspace = document.getElementById('workspace');
     const launch = document.getElementById('launch');
-    if (location.search) {
-      const target = new URL(workspace.getAttribute('src'), location.href);
-      for (const [key, value] of new URLSearchParams(location.search)) {
-        if (key !== 'embed') target.searchParams.append(key, value);
-      }
-      workspace.src = target.href;
-      // Bookmarks and new installations should use the canonical launcher URL.
-      history.replaceState(null, '', location.pathname);
+    const target = new URL('../../?embed=true', location.href);
+    const sessionKey = 'oneshot-launcher-session';
+    for (const [key, value] of new URLSearchParams(location.search)) {
+      if (key !== 'embed') target.searchParams.append(key, value);
     }
+    // Keep the active session on a reload of this standalone window. The
+    // server still validates expiration, membership and explicit logout.
+    try {
+      if (!target.searchParams.has('member_session') && !target.searchParams.has('ashok_session')) {
+        const token = sessionStorage.getItem(sessionKey);
+        if (token) target.searchParams.set('member_session', token);
+      }
+    } catch (_) {
+      // The workspace can still sign in if storage is unavailable.
+    }
+    workspace.src = target.href;
+    if (location.search) history.replaceState(null, '', location.pathname);
+
     const started = Date.now();
-    const timer = setInterval(() => {
+    let showingWorkspace = false;
+    function syncWorkspace() {
       try {
-        if (workspace.contentDocument?.querySelector('.login-heading, [data-testid="stTabs"], [data-testid="stAlert"], [data-testid="stException"]')) {
+        const page = workspace.contentDocument;
+        const url = new URL(workspace.contentWindow.location.href);
+        if (url.origin !== target.origin || url.pathname !== target.pathname) return;
+        const login = page?.querySelector('.login-heading');
+        const token = url.searchParams.get('member_session');
+        try {
+          if (token) sessionStorage.setItem(sessionKey, token);
+          else if (login) sessionStorage.removeItem(sessionKey);
+        } catch (_) {
+          // Access to sessionStorage varies with browser settings.
+        }
+        if (!showingWorkspace && (login || page?.querySelector(
+          '[data-testid="stTabs"], [data-testid="stAlert"], [data-testid="stException"]'
+        ))) {
+          showingWorkspace = true;
           launch.hidden = true;
-          clearInterval(timer);
-          return;
         }
       } catch (_) {
         // Community Cloud may temporarily redirect the workspace during startup.
       }
-      if (Date.now() - started >= 12000) {
+    }
+    setInterval(() => {
+      syncWorkspace();
+      if (!showingWorkspace && Date.now() - started >= 12000) {
         document.getElementById('message').textContent =
           'Oneshot is taking longer to connect. Open it in your browser to wake the workspace.';
         document.getElementById('recover').hidden = false;

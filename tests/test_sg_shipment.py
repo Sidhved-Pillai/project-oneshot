@@ -33,7 +33,7 @@ def test_shipment_field_follows_invoice_upload_and_saves_separately(
         invoice_number="9102085603", lr_number="LR123",
         is_saint_gobain_invoice=document == "invoice", shipment_number=shipment,
     )
-    monkeypatch.setattr("src.ai_intake_v7.extract_intake",
+    monkeypatch.setattr("src.ai_intake_v8.extract_intake",
                         lambda *args: (SimpleNamespace(rows=[row]), None))
     uploads = []
     uploader = DeltaGenerator.file_uploader
