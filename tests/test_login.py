@@ -73,7 +73,7 @@ def test_logout_clears_authentication_drafts_and_reconnect_tokens():
     assert 'shyam_pending_receipts' not in app.session_state
     assert 'member_session' not in app.query_params
     assert 'ashok_session' not in app.query_params
-    assert app.text_input[0].label == '4, 5 or 6-digit access code'
+    assert app.text_input[0].label == 'Enter the member access code to continue'
 
 
 def test_expired_session_is_rejected_before_app_callbacks(monkeypatch):

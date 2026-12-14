@@ -57,6 +57,7 @@ from src.transporter_profiles import VIJAY_FREIGHT_RATES, VIJAY_TRANSPORTER_PROF
 from src.vijay_locations import canonical_vijay_location
 from src.vijay_freight import (DEPOTS, apply_revenue_suggestion, freight_amount, freight_master, master_customer, normalize_origin,
                               revenue_freight, saved_customers)
+from src.ton_invoice import BISLERI_COMPANY, contains_ton_invoice
 from src.invoice_numbers import verified_bisleri_invoice_numbers, vijay_invoice_numbers
 from src.vehicle_normalization import canonical_vehicle_number
 from src.vehicle_placer import CANONICAL_VEHICLE_PLACERS, LOGIN_VEHICLE_PLACERS, canonical_vehicle_placer
@@ -603,15 +604,15 @@ def require_authentication():
     <style>
     [data-testid="stAppViewContainer"]{background:radial-gradient(circle at 50% 18%,rgba(41,151,255,.16),transparent 28rem),#f5f5f7}
     [data-testid="stHeader"]{background:transparent}.block-container{max-width:520px;padding-top:15vh}
-    .login-heading{text-align:center;margin-bottom:24px}.login-heading h1{margin:0;color:#1d1d1f;font:800 2rem -apple-system,BlinkMacSystemFont,'SF Pro Display',sans-serif;letter-spacing:-.045em}.login-heading p{margin:8px 0 0;color:#6e6e73;font-size:.95rem}
+    .login-heading{text-align:center;margin-bottom:24px}.login-heading h1{margin:0;color:#1d1d1f;font:800 2rem -apple-system,BlinkMacSystemFont,'SF Pro Display',sans-serif;letter-spacing:-.045em}
     [data-testid="stForm"]{padding:24px;border:1px solid rgba(255,255,255,.9);border-radius:24px;background:rgba(255,255,255,.72);box-shadow:0 18px 50px rgba(31,52,78,.12);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
     [data-testid="InputInstructions"]{display:none!important}
     [data-testid="stFormSubmitButton"] button{width:100%;min-height:44px;border:0;border-radius:999px;color:#fff;background:#0071e3;font-weight:700}
     </style>
-    <div class="login-heading"><h1>Oneshot</h1><p>Enter the member access code to continue.</p></div>
+    <div class="login-heading"><h1>Oneshot</h1></div>
     """, unsafe_allow_html=True)
     with st.form("special_member_login"):
-        access_code = st.text_input("4, 5 or 6-digit access code", type="password", max_chars=6, key="special_access_code")
+        access_code = st.text_input("Enter the member access code to continue", type="password", max_chars=6, key="special_access_code")
         submitted = st.form_submit_button("Continue", use_container_width=True)
     if submitted:
         member = identify_member(access_code) if len(access_code) in {4, 5, 6} and access_code.isdigit() else None
@@ -848,7 +849,7 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
                         [row.invoice_number, *row.invoice_numbers],
                     ))
                 )
-            if mode == "ENTRY" and current_user == "Vijay" and result.rows and not shipment_brand:
+            if mode == "ENTRY" and current_user == "Vijay" and result.rows:
                 row = result.rows[0]
                 raw_invoice_candidates = [row.invoice_number, *row.invoice_numbers]
                 if not row.invoice_number and not row.invoice_numbers:
@@ -881,10 +882,7 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
             st.session_state[f"{prefix}_bisleri_invoice_detected"] = True
         if shipment_brand:
             st.session_state[f"{prefix}_shipment_invoice_brand"] = shipment_brand
-            company_key = f"{prefix}_company_name"
-            if current_user == "Vijay" and st.session_state.get(company_key) == "Bisleri International Private Limited":
-                st.session_state[company_key] = shipment_brand
-        if mode == "ENTRY" and current_user == "Vijay" and not shipment_brand:
+        if mode == "ENTRY" and current_user == "Vijay":
             row = result.rows[0]
             master = master_customer(row.delivery_customer_code)
             if master:
@@ -1004,6 +1002,11 @@ def trip_payload(v, files, invoice_filename=None):
         raise ValueError('Invoice number is required before saving a trip.')
     if v.get('date') is None or v['date'] < OPERATIONS_START:
         raise ValueError('Choose a date in 2026 or later.')
+    ton_invoice = contains_ton_invoice(v.get("invoice_number"))
+    if ton_invoice or current_user == "Vijay":
+        v = {**v, "company_name": BISLERI_COMPANY, "custom_company_name": False}
+    if ton_invoice:
+        v["customer_name"] = BISLERI_COMPANY
     if current_user == 'Vijay':
         v = {**v, 'lr_number': v['invoice_number']}
     company = clean_text(v['company_name']) if v.get('custom_company_name') else canonical_company(v["company_name"], KNOWN_COMPANIES)
@@ -1203,7 +1206,7 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
         if clean_text(st.session_state.get(key)):
             st.session_state[key] = normalizer(st.session_state[key])
     if current_user == "Vijay":
-        st.session_state.setdefault(f"{prefix}_company_name", "Bisleri International Private Limited")
+        st.session_state[f"{prefix}_company_name"] = BISLERI_COMPANY
         st.session_state[f"{prefix}_vehicle_number"] = resolve_vijay_vehicle_number(
             st.session_state.get(f"{prefix}_vehicle_number"),
         )
@@ -1238,14 +1241,36 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
         v['date'] = c1.date_input("Date *", value=st.session_state.get(f"{prefix}_date", dt.date.today()), format="DD/MM/YYYY", key=f"{prefix}_date", **date_options)
         company_col, customer_col = st.columns(2)
         company_key = f"{prefix}_company_name"
-        company_options = company_choices(normalization_rows, CUSTOM_COMPANIES)
         current_company = canonical_company(st.session_state.get(company_key), COMPANIES)
+        extracted_invoices = normalized_invoice_numbers(st.session_state.get(f"{prefix}_invoice_numbers", []))
+        split_count = len(st.session_state.get(f"{prefix}_bisleri_invoices", []))
+        sg_company = "saintgobain" in re.sub(r"[^a-z]", "", current_company.lower())
+        invoice_count = max(
+            2 if sg_company else 1, split_count,
+            len(extracted_invoices) if current_user == "Vijay" or sg_company else 0,
+            int(st.session_state.get(f"{prefix}_invoice_slots", 1)),
+        )
+        ton_company = any(
+            contains_ton_invoice(
+                st.session_state.get(f"{prefix}_invoice_number" + (f"_{index + 1}" if index else ""))
+                or (extracted_invoices[index] if index < len(extracted_invoices)
+                    and (current_user == "Vijay" or sg_company) else "")
+            )
+            for index in range(invoice_count)
+        )
+        company_options = [BISLERI_COMPANY] if current_user == "Vijay" else company_choices(normalization_rows, CUSTOM_COMPANIES)
         unrecognized_company = bool(current_company and current_company not in company_options and current_company != ADD_NEW)
         if current_company not in company_options:
             current_company = ''
         st.session_state[company_key] = current_company
-        selected_company = company_col.selectbox('Company name', company_options, key=company_key,
-            format_func=lambda name: 'Select company' if not name else name)
+        if ton_company and current_user != "Vijay":
+            selected_company = company_col.text_input("Company name", value=BISLERI_COMPANY, disabled=True,
+                                                      key=f"{prefix}_ton_company")
+        else:
+            selected_company = company_col.selectbox(
+                'Company name', company_options, key=company_key, disabled=current_user == "Vijay",
+                format_func=lambda name: 'Select company' if not name else name,
+            )
         v['company_name'] = (company_col.text_input('New company name', key=f'{prefix}_new_company_name').strip()
                              if selected_company == ADD_NEW else selected_company)
         v['custom_company_name'] = selected_company == ADD_NEW and bool(v['company_name'])
@@ -1268,18 +1293,6 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
                 layout_targets['save'] = st
             return v
         v['branch'] = c2.selectbox("Branch *", branch_choices, index=branch_choices.index(current_branch), key=branch_key, placeholder="Select a branch")
-        if current_user == "Vijay":
-            customer_key = f"{prefix}_customer_name"
-            customers = saved_customers(normalization_rows)
-            names = {entry[0] for entry in freight_master().values()} | {name for name, _ in customers}
-            selected = clean_text(st.session_state.get(customer_key))
-            options = sorted((names | {selected}) - {""}, key=str.casefold)
-            v["customer_name"] = customer_col.selectbox(
-                "Customer Name", options, index=options.index(selected) if selected else None,
-                key=customer_key, accept_new_options=True, placeholder="Type or select a customer",
-            ) or ""
-        else:
-            v["customer_name"] = customer_col.text_input("Customer Name", key=f"{prefix}_customer_name", placeholder="e.g., Shraddha Enterprises", help="The party receiving the goods, as shown under Ship To / Consignee on the invoice.")
         c1, c2 = st.columns(2)
         v["from_location"] = trip_location_selector(c1, "From *", prefix, "from_location", DEPOTS if current_user == "Vijay" else ())
         v["to_location"] = trip_location_selector(c2, "To *", prefix, "to_location")
@@ -1302,12 +1315,8 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
         if current_user != "Vijay" and "bisleri" in v["company_name"].casefold():
             bisleri_count = len(st.session_state.get(f"{prefix}_bisleri_invoices", []))
         bisleri_slots = bisleri_count if bisleri_count > 1 else 0
-        if current_user == "Vijay" or saint_gobain or bisleri_slots:
-            extracted_invoices = normalized_invoice_numbers(st.session_state.get(f"{prefix}_invoice_numbers", []))
-            invoice_slots = bisleri_slots or max(
-                2 if saint_gobain else 1, len(extracted_invoices),
-                int(st.session_state.get(f"{prefix}_invoice_slots", 1)),
-            )
+        if current_user == "Vijay" or saint_gobain or bisleri_slots or (ton_company and invoice_count > 1):
+            invoice_slots = bisleri_slots or invoice_count
             invoice_values = []
             for index in range(invoice_slots):
                 key = f"{prefix}_invoice_number" if index == 0 else f"{prefix}_invoice_number_{index + 1}"
@@ -1327,6 +1336,26 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
                 }) != bisleri_slots
         else:
             v["invoice_number"] = c2.text_input("Invoice number *", key=f"{prefix}_invoice_number", placeholder="e.g., INV-10595976")
+        if current_user == "Vijay":
+            customers = saved_customers(normalization_rows)
+        if contains_ton_invoice(v["invoice_number"]):
+            v["customer_name"] = customer_col.text_input(
+                "Customer Name", value=BISLERI_COMPANY, disabled=True, key=f"{prefix}_ton_customer",
+            )
+            if f"{prefix}_customer_name" in st.session_state:
+                # Keep an existing customer draft available if the invoice is corrected.
+                st.session_state[f"{prefix}_customer_name"] = st.session_state[f"{prefix}_customer_name"]
+        elif current_user == "Vijay":
+            customer_key = f"{prefix}_customer_name"
+            names = {entry[0] for entry in freight_master().values()} | {name for name, _ in customers}
+            selected = clean_text(st.session_state.get(customer_key))
+            options = sorted((names | {selected}) - {""}, key=str.casefold)
+            v["customer_name"] = customer_col.selectbox(
+                "Customer Name", options, index=options.index(selected) if selected else None,
+                key=customer_key, accept_new_options=True, placeholder="Type or select a customer",
+            ) or ""
+        else:
+            v["customer_name"] = customer_col.text_input("Customer Name", key=f"{prefix}_customer_name", placeholder="e.g., Shraddha Enterprises", help="The party receiving the goods, as shown under Ship To / Consignee on the invoice.")
         if current_user == 'Vijay':
             st.session_state[lr_key] = v['invoice_number']
             c1.text_input('LR number', key=lr_key, disabled=True, help='Automatically follows the invoice number.')
