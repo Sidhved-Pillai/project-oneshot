@@ -1,5 +1,6 @@
 """Bisleri freight for Vijay, using the same dated tariffs as Killbill."""
 import json
+import math
 import re
 from datetime import date
 from functools import lru_cache
@@ -93,22 +94,40 @@ def revenue_freight(customer, origin, destination, trip_date, invoices, customer
                     destination_key(row.get("to_location"))) != (name, start, end):
                 continue
             saved_date = parse_dtr_date(row.get("trip_date"))
-            rate = row.get("revenue")
-            if saved_date and saved_date <= invoice_date and rate and float(rate) > 0:
-                eligible.append((saved_date, str(row.get("created_at") or ""), float(rate)))
+            rate = freight_amount(row.get("revenue"))
+            if saved_date and saved_date <= invoice_date and rate:
+                eligible.append((saved_date, str(row.get("created_at") or ""), rate))
         return max(eligible)[2] if eligible else None
     if base in REVISED:
         return None if invoice_date is None else float(REVISED[base] if invoice_date >= REVISION_DATE else base)
     return float(base) if base is not None else None
 
 
+def freight_amount(value):
+    """Convert legacy draft labels and numeric values into safe widget values."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        value = value.strip().removeprefix("₹").strip().replace(",", "")
+    try:
+        amount = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return amount if math.isfinite(amount) and amount >= 0 else None
+
+
 def apply_revenue_suggestion(state, prefix, rate):
     """Refresh an automatic value when trip details change, preserving edits."""
     field = f"{prefix}_revenue"
     previous = f"{prefix}_revenue_suggestion"
-    if state.get(field) is None or state.get(field) == state.get(previous):
-        state[field] = rate
-    state[previous] = rate
+    current = freight_amount(state.get(field))
+    suggested = freight_amount(rate)
+    if current is None or current == freight_amount(state.get(previous)):
+        current = suggested
+    # Streamlit validates the value against min_value before rendering. Draft
+    # recovery can supply an old dropdown label in this same rerun.
+    state[field] = current
+    state[previous] = suggested
 
 
 def normalize_origin(value):

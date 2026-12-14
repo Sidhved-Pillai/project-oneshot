@@ -89,3 +89,40 @@ def test_uploaded_invoice_supplies_visible_number_quantities_and_revenue():
     assert (values["customer_name"], values["from_location"], values["to_location"]) == (
         "A TO Z", "Andheri", "Kalyan West",
     )
+
+
+def test_vijay_restored_legacy_revenue_draft_uses_a_numeric_value():
+    from src.entry_drafts import restore_fields
+
+    state = {}
+    restore_fields(state, {"values": {"trip_0_revenue": "₹3,844"}})
+    app = trip_app("Vijay", initial_state={"test_revenue": state["trip_0_revenue"]})
+    assert not app.exception
+    assert app.number_input(key="test_revenue").value == 3844.0
+
+
+def test_streamlit_accepts_revenue_restored_in_the_widget_rerun():
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_string("""
+import streamlit as st
+from src.entry_drafts import restore_fields
+from src.vijay_freight import apply_revenue_suggestion
+
+for index, (old, suggestion) in enumerate([
+    ('₹3,844', 5309), ('5873', None), ('Select revenue freight', 7309),
+    ('', None), ('nan', None), (float('inf'), None), (-10, None),
+    (True, None), ([3844], None), (0, 5309),
+]):
+    prefix = f'trip_{index}'
+    key = f'{prefix}_revenue'
+    restore_fields(st.session_state, {
+        'generations': {'trip': index}, 'values': {key: old},
+    }, prefer_current=False)
+    apply_revenue_suggestion(st.session_state, prefix, suggestion)
+    st.number_input('Revenue freight', min_value=0.0, value=None, key=key)
+""").run()
+    assert not app.exception
+    assert [field.value for field in app.number_input] == [
+        3844.0, 5873.0, 7309.0, None, None, None, None, None, None, 0.0,
+    ]
