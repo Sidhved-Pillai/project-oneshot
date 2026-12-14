@@ -7,6 +7,7 @@ from src.ajit_navigation import render_ajit_navigation_styles
 from src.mobile_resume import render_mobile_resume_styles
 from src.entry_drafts import entry_draft_bridge
 from src.cloud_chrome import hide_manage_app
+import src.web_install  # Register the dedicated install page before authentication.
 import base64
 import hashlib
 import hmac
