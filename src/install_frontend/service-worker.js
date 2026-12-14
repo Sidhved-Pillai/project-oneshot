@@ -1,7 +1,7 @@
-const CACHE = 'oneshot-install-v1';
+const CACHE = 'oneshot-install-v2';
 const HOME = new URL('index.html', self.registration.scope).href;
-const ASSETS = ['manifest.json', 'icon-192.png', 'icon-512.png',
-  'icon-maskable-512.png', 'apple-touch-icon.png']
+const ASSETS = ['manifest.json?v=2', 'icon-192.png?v=2', 'icon-512.png?v=2',
+  'icon-maskable-512.png?v=2', 'apple-touch-icon.png?v=2']
   .map(name => new URL(name, self.registration.scope).href);
 
 self.addEventListener('install', event => {
