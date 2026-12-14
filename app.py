@@ -37,7 +37,7 @@ from src.entry_state import (
     reconcile_trip_evidence, remember_trip_autofill, trip_field_values,
 )
 from src.expense_linking import link_expenses_to_trips
-from src.invoice_numbers_v5 import combined_invoice_number, normalized_invoice_numbers, reconcile_sequential_invoice_series, verified_bisleri_invoice_numbers, invoice_identifier_tokens
+from src.invoice_numbers_v5 import combined_invoice_number, normalized_invoice_numbers, invoice_identifier_tokens
 from src.invoice_display import dtr_invoice_text
 from src.number_format import format_inr, indian_number
 from src.expense_periods import PERIOD_EXPENSE_CATEGORIES, allocate_expenses_for_period, expense_periods, normalize_period, serialize_period
@@ -54,6 +54,9 @@ from src.rtgs_report_v3 import RTGS_REVIEW_COLUMNS, export_rtgs, normalize_rtgs_
 from src.text_normalization_v2 import canonical_company, canonical_location, canonical_ownership, canonical_vehicle_capacity, plain_remark
 from src.transporter_profiles import VIJAY_FREIGHT_RATES, VIJAY_TRANSPORTER_PROFILES, canonical_transporter_name, resolve_vijay_vehicle_number, vijay_transporter_for_vehicle, vijay_transporter_freight, vijay_transporter_profile
 from src.vijay_locations import canonical_vijay_location
+from src.vijay_freight import (DEPOTS, apply_revenue_suggestion, freight_master, master_customer, normalize_origin,
+                              revenue_freight, saved_customers)
+from src.invoice_numbers import vijay_invoice_numbers
 from src.vehicle_normalization import canonical_vehicle_number
 from src.vehicle_placer import CANONICAL_VEHICLE_PLACERS, LOGIN_VEHICLE_PLACERS, canonical_vehicle_placer
 from src.company_catalog_v2 import COMPANIES, ADD_NEW, NEEDS_COMPANY_REVIEW, COMPANY_REVIEW_USERS, company_choices, is_saint_gobain_name, is_unresolved_saint_gobain, is_unapproved_company
@@ -86,7 +89,7 @@ from src.dtr_review import render_dtr_review
 from src.dtr_dates import parse_dtr_date, dtr_editor_key
 from src.ashok_dates import parse_month_date
 from src.member_sessions_v2 import signing_key, issue_member_session, restore_member_session, member_session_active
-from src.member_idle_ui import TOKEN_KEY, end_member_session, watch_member_idle
+from src.member_session_ui import TOKEN_KEY, end_member_session, install_member_session_guard
 from src.branch_names import canonical_branch as normalized_branch_name
 from src.batched_records_v11 import render_filters, filter_identifiers
 from src.operational_dates_v2 import OPERATIONS_START
@@ -556,10 +559,12 @@ def identify_member(value):
 
 def logout():
     """End this browser session and remove its reconnect credentials."""
-    end_member_session()
+    st.session_state["_logout_requested"] = True
 
 
 def require_authentication():
+    if st.session_state.pop("_logout_requested", False):
+        end_member_session()
     session_codes = {**MEMBER_CODE_HASHES, "Sid": SPECIAL_CODE_HASH.hex()}
     key = signing_key(clean_text(secret("SESSION_SIGNING_KEY")))
     if st.session_state.get("authenticated"):
@@ -567,9 +572,9 @@ def require_authentication():
         if token and member_session_active(token):
             return
         if token or st.query_params.get('member_session') or st.query_params.get('ashok_session'):
-            end_member_session(inactive=True)
+            end_member_session(expired=True)
         else:
-            # An already-authenticated server session may predate the idle guard.
+            # An already-authenticated server session may predate reconnect tokens.
             token = issue_member_session(st.session_state["authenticated_user"], key, session_codes)
             st.session_state[TOKEN_KEY] = token
             st.query_params["member_session"] = token
@@ -584,8 +589,8 @@ def require_authentication():
         st.session_state[TOKEN_KEY] = token
         return
     if token or st.query_params.get('ashok_session'):
-        end_member_session(inactive=True)
-    if st.session_state.get('_idle_signed_out'):
+        end_member_session(expired=True)
+    if st.session_state.get('_session_expired'):
         st.info('Your session expired. Sign in again to continue.')
     st.markdown("""
     <style>
@@ -612,7 +617,7 @@ def require_authentication():
             st.query_params.pop("ashok_session", None)
             token = issue_member_session(member, key, session_codes)
             st.session_state[TOKEN_KEY] = token
-            st.session_state.pop('_idle_signed_out', None)
+            st.session_state.pop('_session_expired', None)
             st.query_params["member_session"] = token
             st.rerun()
         st.error("Incorrect access code. Please try again.")
@@ -767,37 +772,37 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
             instruction = scan_context(instruction, current_user, allowed_entry_branches)
         with st.spinner("Reading the evidence and filling the form…"):
             if mode == "ENTRY" and len(files) > 1:
-                # Extract each invoice independently. A combined multimodal
-                # response can legally return one row yet overlook identifiers
-                # on later images, even when every image describes one trip.
-                individual_results = [
-                    extract_intake(
+                individual_results = {}
+                for item in files:
+                    identity = hashlib.sha256(item["data"]).digest()
+                    if identity in individual_results:
+                        continue
+                    individual = extract_intake(
                         secret("GEMINI_API_KEY"), mode, instruction, [item], secret("GEMINI_MODEL"),
                     )[0]
-                    for item in files
-                ]
-                extracted_rows = [result.rows[0] for result in individual_results if result.rows]
-                result = individual_results[0]
-                merged = merge_same_trip_intake_rows(extracted_rows)
-                if merged and current_user == "Vijay":
-                    known_invoice_values = [
-                        row.get("invoice_number") or unpack(row.get("dtr_data")).get("Invoice No.")
-                        for row in normalization_rows
-                    ]
-                    reconciled = reconcile_sequential_invoice_series(
-                        merged.invoice_numbers, known_invoice_values,
-                    )
-                    if reconciled is None:
-                        merged.invoice_numbers = []
-                        merged.invoice_number = ""
-                        st.warning(
-                            "The uploaded invoices appear sequential, but their printed series prefixes "
-                            "could not be verified. Please enter each invoice number manually."
+                    if current_user == "Vijay":
+                        individual = recover_entry_fields(
+                            individual, extract_intake, secret("GEMINI_API_KEY"), instruction,
+                            [item], secret("GEMINI_MODEL"), allowed_entry_branches,
+                            [row.get("vehicle_number") for row in normalization_rows],
                         )
-                    else:
-                        merged.invoice_numbers = reconciled
-                        merged.invoice_number = reconciled[0] if reconciled else ""
-                elif merged:
+                    individual_results[identity] = individual
+                extracted_rows = [row for individual in individual_results.values() for row in individual.rows]
+                result = next(iter(individual_results.values()))
+                if current_user == "Vijay":
+                    # Two scans of the same invoice must not count its products twice.
+                    distinct = {}
+                    for index, row in enumerate(extracted_rows):
+                        ids = vijay_invoice_numbers([row.invoice_number, *row.invoice_numbers, row.lr_invoice_number])
+                        identity = tuple(sorted(ids)) or index
+                        if identity not in distinct or (
+                            case_jar_totals(distinct[identity].items) == (None, None)
+                            and case_jar_totals(row.items) != (None, None)
+                        ):
+                            distinct[identity] = row
+                    extracted_rows = list(distinct.values())
+                merged = merge_same_trip_intake_rows(extracted_rows)
+                if merged and current_user != "Vijay":
                     bisleri_invoices = bisleri_invoice_quantities(extracted_rows, merged.invoice_numbers)
                 if current_user == "Vijay" or bisleri_invoices:
                     result.rows = [merged] if merged else []
@@ -805,7 +810,7 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
                     result, _ = extract_intake(secret("GEMINI_API_KEY"), mode, instruction, files, secret("GEMINI_MODEL"))
             else:
                 result, _ = extract_intake(secret("GEMINI_API_KEY"), mode, instruction, files, secret("GEMINI_MODEL"))
-            if mode == 'ENTRY':
+            if mode == 'ENTRY' and (current_user != "Vijay" or len(files) == 1):
                 result = recover_entry_fields(result, extract_intake, secret('GEMINI_API_KEY'), instruction,
                     files, secret('GEMINI_MODEL'), allowed_entry_branches,
                     [row.get('vehicle_number') for row in normalization_rows])
@@ -820,18 +825,17 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
                 row.cases, row.jars = case_jar_totals(row.items)
             if mode == "ENTRY" and current_user == "Vijay" and result.rows:
                 row = result.rows[0]
-                raw_invoice_candidates = [*row.invoice_numbers, row.invoice_number]
+                raw_invoice_candidates = [row.invoice_number, *row.invoice_numbers]
                 if not row.invoice_number and not row.invoice_numbers:
                     raw_invoice_candidates.append(row.lr_invoice_number)
-                verified_invoices = verified_bisleri_invoice_numbers(raw_invoice_candidates)
+                verified_invoices = vijay_invoice_numbers(raw_invoice_candidates)
                 rejected = normalized_invoice_numbers(raw_invoice_candidates)
                 row.invoice_numbers = verified_invoices
                 row.invoice_number = verified_invoices[0] if verified_invoices else ""
                 row.lr_invoice_number = ""
-                if rejected and len(verified_invoices) < len(rejected):
+                if any(not vijay_invoice_numbers([value]) for value in rejected):
                     st.warning(
-                        "An extracted value did not match Bisleri's MUMCIN invoice-number format and was "
-                        "not inserted. Please enter any missing invoice number manually."
+                        "An invoice identifier could not be verified. Enter the printed number manually."
                     )
         if not result.rows:
             if st.session_state.get(f"{prefix}_bisleri_invoices"):
@@ -848,6 +852,16 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
                 st.warning('The expense date could not be read reliably. Select the date from the receipt before saving.')
         if mode == "ENTRY" and (bisleri_invoices or st.session_state.get(f"{prefix}_bisleri_invoices")):
             sync_bisleri_invoice_fields(st.session_state, prefix, bisleri_invoices)
+        if mode == "ENTRY" and current_user == "Vijay":
+            row = result.rows[0]
+            master = master_customer(row.delivery_customer_code)
+            if master:
+                row.customer_name, row.to_location = master[:2]
+            else:
+                row.to_location = canonical_vijay_location(row.delivery_address or row.to_location)
+            row.from_location = normalize_origin(row.from_location)
+            if row.cases is None and row.jars is None:
+                st.warning("Product quantities could not be read. Review the printed Qty column and enter Case and Jar.")
         expense_keys = {
             "route_expense": "category_0", "bill_discounting": "category_1", "salary": "category_2",
             "driver_salary": "category_3", "rent": "category_4", "office_general_expenses": "category_5",
@@ -875,7 +889,7 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
                         if resolved is None:
                             st.warning("The evidence date is outside the current month. Please select the correct trip date before saving.")
                         st.session_state[state_key] = resolved
-                    elif mode == "ENTRY" and field in {"from_location", "to_location"}:
+                    elif mode == "ENTRY" and current_user != "Vijay" and field in {"from_location", "to_location"}:
                         st.session_state[state_key] = canonical_location(value, KNOWN_LOCATIONS)
                     else:
                         st.session_state[state_key] = as_date(value) if field == "date" else value
@@ -885,14 +899,6 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
             extracted_invoices = normalized_invoice_numbers(result.rows[0].invoice_numbers)
             if extracted_invoices:
                 st.session_state[f"{prefix}_invoice_numbers"] = extracted_invoices
-            if current_user == "Vijay":
-                destination_evidence = " ".join(filter(None, (
-                    result.rows[0].delivery_customer_code,
-                    result.rows[0].delivery_address,
-                    result.rows[0].to_location,
-                )))
-                if destination_evidence:
-                    st.session_state[f"{prefix}_to_location"] = canonical_vijay_location(destination_evidence)
             legacy = clean_text(getattr(result.rows[0], "lr_invoice_number", ""))
             if legacy and not clean_text(st.session_state.get(f"{prefix}_invoice_number")) and not clean_text(st.session_state.get(f"{prefix}_lr_number")):
                 st.session_state[f"{prefix}_invoice_number"] = legacy
@@ -1113,10 +1119,10 @@ def update_manish_diesel(prefix, changed):
     )
 
 
-def trip_location_selector(column, label, prefix, field):
+def trip_location_selector(column, label, prefix, field, extra_options=()):
     key = f"{prefix}_{field}"
     selected = clean_text(st.session_state.get(key))
-    options = KNOWN_LOCATIONS
+    options = sorted(set(KNOWN_LOCATIONS) | set(extra_options), key=str.casefold) if extra_options else KNOWN_LOCATIONS
     if selected:
         selected = next((location for location in options if location.casefold() == selected.casefold()), selected)
         if selected not in options:
@@ -1144,12 +1150,9 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
         st.session_state[f"{prefix}_vehicle_number"] = resolve_vijay_vehicle_number(
             st.session_state.get(f"{prefix}_vehicle_number"),
         )
-        st.session_state[f"{prefix}_from_location"] = canonical_vijay_location(
-            st.session_state.get(f"{prefix}_from_location"), origin=True,
-        )
-        st.session_state[f"{prefix}_to_location"] = canonical_vijay_location(
-            st.session_state.get(f"{prefix}_to_location"),
-        )
+        st.session_state[f"{prefix}_from_location"] = normalize_origin(
+            st.session_state.get(f"{prefix}_from_location"),
+        ) or None
         st.session_state[f"{prefix}_ownership_type"] = "Own"
     sid_preview = current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"}
     if sid_preview:
@@ -1208,9 +1211,20 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
                 layout_targets['save'] = st
             return v
         v['branch'] = c2.selectbox("Branch *", branch_choices, index=branch_choices.index(current_branch), key=branch_key, placeholder="Select a branch")
-        v["customer_name"] = customer_col.text_input("Customer Name", key=f"{prefix}_customer_name", placeholder="e.g., Shraddha Enterprises", help="The party receiving the goods, as shown under Ship To / Consignee on the invoice.")
+        if current_user == "Vijay":
+            customer_key = f"{prefix}_customer_name"
+            customers = saved_customers(normalization_rows)
+            names = {entry[0] for entry in freight_master().values()} | {name for name, _ in customers}
+            selected = clean_text(st.session_state.get(customer_key))
+            options = sorted((names | {selected}) - {""}, key=str.casefold)
+            v["customer_name"] = customer_col.selectbox(
+                "Customer Name", options, index=options.index(selected) if selected else None,
+                key=customer_key, accept_new_options=True, placeholder="Type or select a customer",
+            ) or ""
+        else:
+            v["customer_name"] = customer_col.text_input("Customer Name", key=f"{prefix}_customer_name", placeholder="e.g., Shraddha Enterprises", help="The party receiving the goods, as shown under Ship To / Consignee on the invoice.")
         c1, c2 = st.columns(2)
-        v["from_location"] = trip_location_selector(c1, "From *", prefix, "from_location")
+        v["from_location"] = trip_location_selector(c1, "From *", prefix, "from_location", DEPOTS if current_user == "Vijay" else ())
         v["to_location"] = trip_location_selector(c2, "To *", prefix, "to_location")
         c1, c2 = st.columns(2)
         lr_key = f"{prefix}_lr_number"
@@ -1349,18 +1363,18 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
             freight_target = st.container(key='ajit_freight_inputs') if current_user in {'Ajit', 'Manish'} else st
             sid_payment_columns = freight_target.columns((1 if own_workflow else 2) if current_user in {'Ajit', 'Manish'} else 7 + (3 if fuel_visible else 0) + int(holder_visible), gap="small")
         if own_workflow:
+            revenue_target = sid_payment_columns[0] if sid_preview else st
+            revenue_key = f"{prefix}_revenue"
             if current_user == "Vijay":
-                revenue_key = f"{prefix}_revenue"
-                if st.session_state.get(revenue_key) not in (None, *VIJAY_FREIGHT_RATES):
-                    st.session_state[revenue_key] = None
-                revenue_target = sid_payment_columns[0] if sid_preview else st
-                v["revenue"] = revenue_target.selectbox(
-                    "Revenue freight (₹)", [None, *VIJAY_FREIGHT_RATES], key=revenue_key,
-                    format_func=lambda value: "Select revenue freight" if value is None else format_inr(value, 0),
-                )
-            else:
-                revenue_target = sid_payment_columns[0] if sid_preview else st
-                v["revenue"] = revenue_target.number_input("Revenue freight (₹)", min_value=0.0, value=None, placeholder="e.g., 50,000", key=f"{prefix}_revenue")
+                rate = revenue_freight(
+                    v["customer_name"], v["from_location"], v["to_location"], v["date"],
+                    v["invoice_number"], customers, st.session_state.get(f"{prefix}_delivery_customer_code"),
+                ) if "bisleri" in v["company_name"].casefold() else None
+                apply_revenue_suggestion(st.session_state, prefix, rate)
+            v["revenue"] = revenue_target.number_input(
+                "Revenue freight (₹)", min_value=0.0, value=None, placeholder="Enter revenue freight",
+                key=revenue_key,
+            )
             v["transporter_freight"] = 0.0
         else:
             c1, c2 = sid_payment_columns[:2] if sid_preview else st.columns(2)
@@ -1519,7 +1533,7 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
 
 
 require_authentication()
-watch_member_idle()
+install_member_session_guard()
 # Sid has no entry forms to recover. A browser-component handshake must not
 # block his dashboard/reports (including after a reconnect or browser update).
 if st.session_state['authenticated_user'] != 'Sid':
@@ -2126,9 +2140,9 @@ def render_new_entry():
             retry_evidence(entry_prefix)
             dismiss_trip_month()
 
-        if current_user == "Vijay":
-            st.session_state[f"{entry_prefix}_invoice_slots"] = max(1, len(upload))
         files = evidence(upload, None)
+        if current_user == "Vijay":
+            st.session_state[f"{entry_prefix}_invoice_slots"] = len({hashlib.sha256(file["data"]).digest() for file in files})
         filled_keys = set()
         before = {}
         if upload:
@@ -2557,6 +2571,8 @@ def render_records():
         if not designed_records:
             live_title.markdown("#### Live records")
         def persist_record_view_option(field, widget_key):
+            if st.session_state.get('_logout_requested') or widget_key not in st.session_state:
+                return
             saved_key = f'applied_records_filters_{current_user}'
             applied = dict(st.session_state.get(saved_key, {}))
             applied[field] = st.session_state[widget_key]

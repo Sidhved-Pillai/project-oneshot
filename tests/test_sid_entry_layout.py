@@ -36,7 +36,7 @@ def test_vijay_compact_layout_preserves_own_vehicle_fields_and_totals():
     assert next(w for w in app.selectbox if w.label == 'Own or outside').value == 'Own'
     assert {'Case', 'Jar'} <= {w.label for w in app.number_input}
     assert 'Transporter freight (₹)' not in {w.label for w in app.number_input}
-    next(w for w in app.selectbox if w.label == 'Revenue freight (₹)').select(3844).run()
+    app.number_input(key='test_revenue').set_value(3844).run()
     next(w for w in app.number_input if w.label == 'Diesel (₹)').set_value(1800).run()
     next(w for w in app.number_input if w.label == 'Toll Expense (₹)').set_value(100).run()
     assert not app.exception

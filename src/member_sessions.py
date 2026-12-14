@@ -16,7 +16,6 @@ def signing_key(configured):
     return configured.encode() if configured else os.urandom(32)
 
 
-IDLE_TIMEOUT_SECONDS = 20 * 60
 SESSION_LIFETIME_SECONDS = 7 * 24 * 60 * 60
 _sessions = {}
 _lock = Lock()
@@ -24,11 +23,6 @@ _lock = Lock()
 
 def _now(now):
     return time.time() if now is None else now
-
-
-def _session_deadline(record):
-    last_activity, absolute_expiry = record
-    return min(last_activity + IDLE_TIMEOUT_SECONDS, absolute_expiry)
 
 
 def issue_member_session(member, key, codes, now=None):
@@ -40,25 +34,22 @@ def issue_member_session(member, key, codes, now=None):
     signature = hmac.new(bound_key, encoded.encode(), hashlib.sha256).hexdigest()
     token = f'{encoded}.{signature}'
     with _lock:
-        for existing, record in list(_sessions.items()):
-            if _session_deadline(record) <= now:
+        for existing, expiry in list(_sessions.items()):
+            if expiry <= now:
                 del _sessions[existing]
-        _sessions[token] = (now, expires)
+        _sessions[token] = expires
     return token
 
 
-def member_session_active(token, *, activity=False, now=None):
-    """Check a server-issued session before optionally extending its idle deadline."""
-    now = _now(now)
+def member_session_active(token, *, now=None):
+    """Keep a reconnect token valid until its absolute expiry or logout."""
     with _lock:
-        record = _sessions.get(token)
-        if record is None:
+        expiry = _sessions.get(token)
+        if expiry is None:
             return False
-        if _session_deadline(record) <= now:
+        if expiry <= _now(now):
             del _sessions[token]
             return False
-        if activity:
-            _sessions[token] = (max(now, record[0]), record[1])
         return True
 
 

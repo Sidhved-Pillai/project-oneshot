@@ -14,7 +14,10 @@ def functions(extract):
     state = {}
     st = SimpleNamespace(session_state=state, spinner=lambda *a: nullcontext(),
                          error=lambda *a: None, warning=lambda *a: None, success=lambda *a: None)
-    scope = dict(st=st, hashlib=hashlib, dt=dt, current_user='Nitish', secret=lambda name: 'test',
+    from src.invoice_numbers import vijay_invoice_numbers
+    from src.vijay_freight import master_customer, normalize_origin
+    scope = dict(st=st, vijay_invoice_numbers=vijay_invoice_numbers,
+                 master_customer=master_customer, normalize_origin=normalize_origin, hashlib=hashlib, dt=dt, current_user='Nitish', secret=lambda name: 'test',
                  parse_dtr_date=parse_dtr_date,
                  allowed_entry_branches=['Pune'], normalization_rows=[], PRIORITY_FIELDS=[],
                  scan_context=lambda instruction,*args:instruction,

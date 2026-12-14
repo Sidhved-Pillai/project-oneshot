@@ -19,13 +19,13 @@ import streamlit as st
 import pandas as pd
 import hashlib, hmac
 from src.member_sessions_v2 import signing_key, issue_member_session, restore_member_session, member_session_active
-from src.member_idle_ui import TOKEN_KEY, end_member_session, install_member_idle_guard
+from src.member_session_ui import TOKEN_KEY, end_member_session, install_member_session_guard
 secret = lambda name: None
 """ + "\n".join(ast.unparse(node) for node in selected) + """
 # Synthetic member code exercises the existing five-digit login path.
 MEMBER_CODE_HASHES['Nitish'] = hashlib.pbkdf2_hmac('sha256', b'54321', SPECIAL_CODE_SALT, 600_000).hex()
 require_authentication()
-install_member_idle_guard()
+install_member_session_guard()
 st.success('Authenticated: ' + st.session_state['authenticated_user'])
 st.button('Logout', on_click=logout)
 def record_action():
@@ -86,7 +86,7 @@ def test_expired_session_is_rejected_before_app_callbacks(monkeypatch):
     app.button[0].click().run()
     token = app.query_params['member_session']
     app.session_state['unsaved_widget_state'] = 'draft'
-    clock[0] += 1200
+    clock[0] += member_sessions.SESSION_LIFETIME_SECONDS
     next(button for button in app.button if button.label == 'Record action').click().run()
     assert not app.exception
     assert 'recorded_action' not in app.session_state
@@ -102,17 +102,27 @@ def test_expired_session_is_rejected_before_app_callbacks(monkeypatch):
     assert reopened.text_input and 'authenticated_user' not in reopened.session_state
 
 
-def test_idle_expiry_is_independent_and_reconnect_does_not_reset_it():
+def test_idle_time_does_not_expire_sessions_and_logout_revokes_only_one():
     from src.member_sessions import (issue_member_session, member_session_active,
                                      restore_member_session, revoke_member_session)
     key, codes, member = b'test-key', {'Shyam': 'test-hash'}, 'Shyam'
     first = issue_member_session(member, key, codes, now=100)
     second = issue_member_session(member, key, codes, now=100)
     assert first != second
-    assert restore_member_session(first, key, codes, now=1299) == member
-    assert member_session_active(second, activity=True, now=1299)
-    assert not member_session_active(first, activity=True, now=1300)
-    assert restore_member_session(first, key, codes, now=1300) is None
-    assert restore_member_session(second, key, codes, now=1300) == member
-    revoke_member_session(second)
-    assert restore_member_session(second, key, codes, now=1301) is None
+    assert restore_member_session(first, key, codes, now=1300) == member
+    assert member_session_active(second, now=3600)
+    revoke_member_session(first)
+    assert restore_member_session(first, key, codes, now=3601) is None
+    assert restore_member_session(second, key, codes, now=3601) == member
+
+
+def test_logout_handles_a_widget_change_in_the_same_rerun():
+    app = login_app()
+    app.text_input[0].set_value('1011')
+    app.button[0].click().run()
+    next(button for button in app.button if button.label == 'Record action').click()
+    next(button for button in app.button if button.label == 'Logout').click().run()
+    assert not app.exception
+    assert 'recorded_action' not in app.session_state
+    assert 'authenticated_user' not in app.session_state
+    assert 'member_session' not in app.query_params

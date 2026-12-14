@@ -132,3 +132,15 @@ def reconcile_sequential_invoice_series(values, known_values=()):
         return None
     winner = winners[0]
     return [f"{winner}{counter:03d}" for counter in counters]
+
+
+def vijay_invoice_numbers(values):
+    """Accept printed Mumbai tax invoice and Bisleri delivery challan IDs."""
+    identifiers = []
+    for value in values:
+        for part in re.split(r"\s+/\s+|[,;\n]+", str(value or "")):
+            text = re.sub(r"(?i)^\s*invoice\s*(?:number|no\.?|#)\s*[:#-]?\s*", "", part)
+            text = re.sub(r"\s+", "", text).upper()
+            if valid_bisleri_invoice_number(text) or re.fullmatch(r"TON[A-Z0-9/-]*\d[A-Z0-9/-]*", text):
+                identifiers.append(text)
+    return normalized_invoice_numbers(identifiers)

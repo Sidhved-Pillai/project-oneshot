@@ -2,9 +2,10 @@
 import json
 import re
 from .branch_names import canonical_branch
-from .case_jar import is_bisleri_invoice
+from .case_jar import case_jar_totals, is_bisleri_invoice
 from .vehicle_normalization import canonical_vehicle_number
 from .dtr_dates import parse_dtr_date
+from .invoice_numbers import vijay_invoice_numbers
 
 PRIORITY_FIELDS = ('branch','from_location','to_location','lr_number','invoice_number','vehicle_number')
 
@@ -47,8 +48,14 @@ def recover_entry_fields(result, extractor, api_key, context, files, model, bran
     missing = [field for field in PRIORITY_FIELDS if row is None or not str(getattr(row,field,'') or '').strip()]
     if row is not None and 'saintgobain' in re.sub(r'[^a-z]', '', row.company_name.lower()) and len(row.invoice_numbers) < 2:
         missing.append('invoice_numbers')
-    if row is not None and not getattr(row, 'items', []) and (
-        'Operator login: Vijay.' in context or ('Operator login: Manish.' in context and is_bisleri_invoice(row))
+    vijay = 'Operator login: Vijay.' in context
+    if vijay:
+        missing = [field for field in missing if field not in {'invoice_number', 'lr_number'}]
+        if row is None or not vijay_invoice_numbers([row.invoice_number, *row.invoice_numbers]):
+            missing.extend(('invoice_number', 'invoice_numbers'))
+    if row is not None and (
+        (vijay and case_jar_totals(row.items) == (None, None))
+        or ('Operator login: Manish.' in context and is_bisleri_invoice(row) and not row.items)
     ):
         missing.append('items')
     parsed_date = parse_dtr_date(row.date) if row is not None else None
@@ -68,6 +75,9 @@ def recover_entry_fields(result, extractor, api_key, context, files, model, bran
         prompt += ('\nFor Saint-Gobain/Gyproc, recheck every row of the Invoice No column in the materials table. '
                    'One photo may contain multiple invoices for the same LR; return every distinct printed invoice '
                    'in invoice_numbers. Do not use Shipment No or invent a second number if only one is printed.')
+        if vijay and 'invoice_number' in missing:
+            prompt += ('\nFind the printed Invoice No. beside Invoice Date in the invoice header, '
+                       'or the printed TON delivery challan number. Transcribe every character.')
         if 'items' in missing:
             prompt += ('\nRecheck all Bisleri product rows: return description and Qty for each row in items. '
                        'Exclude TOTAL rows and do not substitute Free Qty, MRP, rate or pack size for Qty.')

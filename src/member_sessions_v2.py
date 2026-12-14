@@ -1,4 +1,4 @@
-"""Load inactivity-aware sessions on a warm deployment."""
+"""Load reconnect sessions on a warm deployment."""
 from importlib import reload
 
 from . import member_sessions

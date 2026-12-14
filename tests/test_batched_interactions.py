@@ -59,11 +59,16 @@ if 'cases' in values and values['invoice_number'] and not values.get('incomplete
 
 def test_entry_preserves_original_controls_without_extra_buttons():
     for user in ('Nitish','Vijay','Manish','Ashok'):
-        app = trip_app(user)
+        rows = [{"created_by": "Vijay", "dtr_data": {"Customer Name": "Shraddha Enterprises"}}] if user == "Vijay" else []
+        app = trip_app(user, rows)
         assert not app.exception
         assert not any(button.label in {'Calculate payments','Apply trip details'} for button in app.button)
-        customer = next(widget for widget in app.text_input if widget.label == 'Customer Name')
-        customer.set_value('Shraddha Enterprises').run()
+        if user == 'Vijay':
+            customer = next(widget for widget in app.selectbox if widget.label == 'Customer Name')
+            customer.set_value('Shraddha Enterprises').run()
+        else:
+            customer = next(widget for widget in app.text_input if widget.label == 'Customer Name')
+            customer.set_value('Shraddha Enterprises').run()
         assert app.session_state['test_returned_values']['customer_name'] == 'Shraddha Enterprises'
         assert not app.exception
 
@@ -144,7 +149,7 @@ def test_vijay_uses_fixed_own_vehicle_expense_workflow():
 
 def test_vijay_diesel_qty_and_rate_update_expense_and_profit():
     app = trip_app('Vijay')
-    next(widget for widget in app.selectbox if widget.label == 'Revenue freight (₹)').select(3844).run()
+    next(widget for widget in app.number_input if widget.label == 'Revenue freight (₹)').set_value(3844).run()
     next(widget for widget in app.number_input if widget.label == 'Diesel (₹)').set_value(2295).run()
     next(widget for widget in app.number_input if widget.label == 'Diesel Qty (L)').set_value(25.5).run()
     next(widget for widget in app.number_input if widget.label == 'Diesel Rate (₹/L)').set_value(90).run()

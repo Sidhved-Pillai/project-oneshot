@@ -329,6 +329,9 @@ missing values and explain unclear readings in review_notes.
   Reference as an LR number when the Consignment No./LR field is blank.
 - For origin and destination, return the shortest identifiable locality or city name rather than copying a
   street address. Customer codes and full delivery addresses may be used to identify that locality.
+- For Bisleri read the origin from Shipped From, using the depot locality rather than the postal district.
+  Read the recipient business name from the first line after Customer Code in Shipped To.
+  For a delivery challan, copy its printed TON identifier into invoice_number.
 - Separately extract the destination's printed Customer Code into delivery_customer_code and the complete
   Shipped To/Delivery Address block into delivery_address. Do not confuse the postal district in that block
   with the operational destination locality.

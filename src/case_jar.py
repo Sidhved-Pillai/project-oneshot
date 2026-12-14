@@ -15,13 +15,13 @@ def case_jar_totals(items):
         description = str(item.get('description') or '').strip()
         value = item.get('quantity') if item.get('quantity') is not None else item.get('qty')
         match = re.search(r'[-+]?\d*\.?\d+', str(value or '').replace(',', ''))
-        if not description or not match:
+        if not description or re.fullmatch(r"(?:grand\s+|sub\s*)?total(?:\s+qty)?", description, re.I) or not match:
             continue
         quantity = float(match.group())
         if not math.isfinite(quantity) or quantity < 0:
             continue
         found = True
-        if re.search(r'(?<!\d)20[\s.\-]*LTR', description.upper()):
+        if re.search(r'(?<![\d.])20(?:\.0+)?[\s.\-]*(?:LIT(?:RE|ER)S?|LTRS?|L)\b', description.upper()):
             jars += quantity
         else:
             cases += quantity
