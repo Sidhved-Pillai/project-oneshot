@@ -121,6 +121,8 @@ class UnifiedIntakeRow(BaseModel):
     delivery_address: str = ""
     lr_number: str = ""
     invoice_number: str = ""
+    is_saint_gobain_invoice: bool = False
+    shipment_number: str = ""
     invoice_numbers: list[str] = Field(default_factory=list)
     # Retained for compatibility with any cached response created by an older
     # schema. New extraction must use the two explicit fields above.
@@ -308,6 +310,13 @@ missing values and explain unclear readings in review_notes.
 - When multiple invoices describe the same trip (same date, vehicle and route), return one combined row and
   put every separately labelled invoice identifier in invoice_numbers, in upload order. Also put the first
   identifier in invoice_number for compatibility. Never merge invoice identifiers into one invented number.
+- For uploaded Saint Gobain Gyproc or Weber tax invoices, set is_saint_gobain_invoice to true,
+  even if Shipment No. is missing or unreadable. Use the invoice header and supplier branding
+  to identify the document. Leave this flag false for lorry receipts, other supporting documents,
+  typed descriptions, and invoices from other suppliers.
+- For that same Saint Gobain invoice, copy the exact value labelled Shipment No. or Shipment Number
+  into shipment_number. Preserve leading zeros. Leave it blank when absent or ambiguous.
+  Shipment No. is separate from Invoice No., LR No., order numbers, and delivery numbers.
 - Saint-Gobain/Gyproc lorry receipts can list multiple distinct invoice numbers in the Invoice No column
   of the materials table on ONE photo, under ONE LR number. Inspect every table row, return all distinct
   invoice identifiers in invoice_numbers in printed order, and the single LR header value in lr_number.

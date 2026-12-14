@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.access_control import PRIVATE_RECORD_USERS, FULL_DELETE_USERS, SELF_DELETE_USERS, can_delete_record, can_view_record, can_view_trip_leaderboard
-from src.ai_intake_v6 import extract_intake, merge_same_trip_intake_rows, should_autofill_field
+from src.ai_intake_v7 import extract_intake, merge_same_trip_intake_rows, should_autofill_field
 from src.case_jar import bisleri_invoice_candidates, bisleri_invoice_quantities, case_jar_totals, is_bisleri_invoice
 from src.invoice_recovery_v4 import PRIORITY_FIELDS, scan_context, recover_entry_fields
 from src.pending_payments_v22 import render_pending_payments
@@ -60,6 +60,7 @@ from src.vijay_freight import (DEPOTS, apply_revenue_suggestion, freight_master,
 from src.invoice_numbers import vijay_invoice_numbers
 from src.vehicle_normalization import canonical_vehicle_number
 from src.vehicle_placer import CANONICAL_VEHICLE_PLACERS, LOGIN_VEHICLE_PLACERS, canonical_vehicle_placer
+from src.company_brands import saint_gobain_brand
 from src.company_catalog_v2 import COMPANIES, ADD_NEW, NEEDS_COMPANY_REVIEW, COMPANY_REVIEW_USERS, company_choices, is_saint_gobain_name, is_unresolved_saint_gobain, is_unapproved_company
 from src.current_pnl_report_v6 import DIRECT_EXPENSE_COLUMNS
 from src.historical_pnl import combined_branch_pnl, historical_months, includes_november_andheri_totals
@@ -766,8 +767,10 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
     if st.session_state.get(f"{prefix}_failed_evidence_hash") == signature:
         st.warning('Photo/file autofill did not complete. Use Retry photo/file autofill to try again.')
         return
-    if mode == "ENTRY" and current_user != "Vijay":
-        st.session_state.pop(f"{prefix}_evidence_hash", None)
+    if mode == "ENTRY":
+        st.session_state.pop(f"{prefix}_shipment_invoice_brand", None)
+        if current_user != "Vijay":
+            st.session_state.pop(f"{prefix}_evidence_hash", None)
     bisleri_invoices = []
     try:
         if mode == 'ENTRY':
@@ -825,7 +828,15 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
             if mode == "ENTRY" and current_user in {"Vijay", "Ajit"} and result.rows:
                 row = result.rows[0]
                 row.cases, row.jars = case_jar_totals(row.items)
-            if mode == "ENTRY" and current_user == "Vijay" and result.rows:
+            shipment_brand = None
+            if mode == "ENTRY" and result.rows:
+                row = result.rows[0]
+                if getattr(row, "is_saint_gobain_invoice", False) and any(
+                    item["mime_type"].startswith("image/") or item["mime_type"] == "application/pdf"
+                    for item in files
+                ):
+                    shipment_brand = saint_gobain_brand(row.company_name)
+            if mode == "ENTRY" and current_user == "Vijay" and result.rows and not shipment_brand:
                 row = result.rows[0]
                 raw_invoice_candidates = [row.invoice_number, *row.invoice_numbers]
                 if not row.invoice_number and not row.invoice_numbers:
@@ -854,7 +865,12 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
                 st.warning('The expense date could not be read reliably. Select the date from the receipt before saving.')
         if mode == "ENTRY" and (bisleri_invoices or st.session_state.get(f"{prefix}_bisleri_invoices")):
             sync_bisleri_invoice_fields(st.session_state, prefix, bisleri_invoices)
-        if mode == "ENTRY" and current_user == "Vijay":
+        if shipment_brand:
+            st.session_state[f"{prefix}_shipment_invoice_brand"] = shipment_brand
+            company_key = f"{prefix}_company_name"
+            if current_user == "Vijay" and st.session_state.get(company_key) == "Bisleri International Private Limited":
+                st.session_state[company_key] = shipment_brand
+        if mode == "ENTRY" and current_user == "Vijay" and not shipment_brand:
             row = result.rows[0]
             master = master_customer(row.delivery_customer_code)
             if master:
@@ -872,7 +888,9 @@ def autofill(files, instruction, prefix, mode="ENTRY"):
             "beneficiary_name": "beneficiary", "vehicle_number": "vehicle",
         }
         for field, value in result.rows[0].model_dump().items():
-            if field in ("invoice_numbers", "items"):
+            if field in ("invoice_numbers", "items", "is_saint_gobain_invoice"):
+                continue
+            if field == "shipment_number" and not shipment_brand:
                 continue
             if bisleri_invoices and field in ("invoice_number", "cases", "jars"):
                 continue
@@ -1000,6 +1018,8 @@ def trip_payload(v, files, invoice_filename=None):
         "Diesel Pump Name": v["diesel_pump_name"], "Card Name": v["card_name"],
         "Transporter Name": transporter_name, "Veh Placed by": canonical_vehicle_placer(v["vehicle_placed_by"]), "Remark": remarks,
     }
+    if shipment := clean_text(v.get("shipment_number")):
+        dtr["Shipment No."] = shipment
     if v.get('custom_company_name'):
         dtr['_custom_company_name'] = True
     if current_user == "Ashok":
@@ -1136,7 +1156,7 @@ def trip_location_selector(column, label, prefix, field, extra_options=()):
     ) or ""
 
 
-def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_targets=None):
+def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_targets=None, has_upload=False):
     v = {}
     normalization = {
         "company_name": lambda value: canonical_company(value, KNOWN_COMPANIES),
@@ -1233,6 +1253,8 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
         if current_user != 'Vijay':
             v["lr_number"] = c1.text_input("LR number", key=lr_key, placeholder="e.g., LR-12234")
         saint_gobain = 'saintgobain' in re.sub(r'[^a-z]', '', clean_text(v.get('company_name')).lower())
+        if has_upload and selected_company and selected_company == st.session_state.get(f"{prefix}_shipment_invoice_brand"):
+            v["shipment_number"] = st.text_input("Shipment No. (Only for SG)", key=f"{prefix}_shipment_number")
         bisleri_count = 0
         if current_user != "Vijay" and "bisleri" in v["company_name"].casefold():
             bisleri_count = len(st.session_state.get(f"{prefix}_bisleri_invoices", []))
@@ -2140,6 +2162,10 @@ def render_new_entry():
         )
         if removed:
             retry_evidence(entry_prefix)
+            for field in ("shipment_invoice_brand", "shipment_number"):
+                key = f"{entry_prefix}_{field}"
+                st.session_state.pop(key, None)
+                edited.pop(key, None)
             dismiss_trip_month()
 
         files = evidence(upload, None)
@@ -2158,7 +2184,10 @@ def render_new_entry():
             }
         with st.container(border=current_user not in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"}):
             layout_targets = {}
-            values = trip_form(entry_prefix, business_memory, allowed_entry_branches, simplified=current_user == "Manish", layout_targets=layout_targets)
+            values = trip_form(
+                entry_prefix, business_memory, allowed_entry_branches,
+                simplified=current_user == "Manish", layout_targets=layout_targets, has_upload=bool(upload),
+            )
             if filled_keys:
                 # Capture invoice widgets populated by the split invoice list,
                 # and remarks generated from the extracted trip details.
