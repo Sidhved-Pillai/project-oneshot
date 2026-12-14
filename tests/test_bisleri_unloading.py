@@ -10,14 +10,15 @@ from src.ai_intake import UnifiedIntakeRow
 from src.request_store import RequestStore
 
 
-@pytest.mark.parametrize("company,is_invoice,charge,visible", [
-    ("Bisleri International Private Limited", True, 250.50, True),
-    ("Bisleri International Private Limited", True, None, True),
-    ("Bisleri International Private Limited", False, 250.50, False),
-    ("Saint Gobain - Gyproc", False, 250.50, False),
+@pytest.mark.parametrize("company,is_invoice,charge,visible,ownership", [
+    ("Bisleri International Private Limited", True, 250.50, True, "Own"),
+    ("Bisleri International Private Limited", True, 250.50, True, "Outside"),
+    ("Bisleri International Private Limited", True, None, True, "Own"),
+    ("Bisleri International Private Limited", False, 250.50, False, "Own"),
+    ("Saint Gobain - Gyproc", False, 250.50, False, "Own"),
 ])
 def test_bisleri_unloading_charges_follow_the_uploaded_invoice(
-    tmp_path, monkeypatch, company, is_invoice, charge, visible,
+    tmp_path, monkeypatch, company, is_invoice, charge, visible, ownership,
 ):
     database = f'sqlite:///{tmp_path / "unloading.db"}'
     monkeypatch.setenv("DATABASE_URL", database)
@@ -64,6 +65,17 @@ def test_bisleri_unloading_charges_follow_the_uploaded_invoice(
         assert not app.exception
         assert not any(widget.key == key for widget in app.number_input)
     else:
+        app.selectbox(key="trip_0_ownership_type").select(ownership).run()
+        app.number_input(key="trip_0_revenue").set_value(8000).run()
+        app.number_input(key="trip_0_rtgs_advance").set_value(2000).run()
+        if ownership == "Outside":
+            app.number_input(key="trip_0_transporter_freight").set_value(8000).run()
+            metrics = {metric.label: metric.value for metric in app.metric}
+            assert metrics["Transporter freight"] == "₹8,300.25"
+            assert metrics["Total advance"] == "₹2,000.00"
+            assert metrics["Balance payable"] == "₹6,300.25"
+        else:
+            assert any("₹8,300.25" in caption.value for caption in app.caption)
         app.button(key="trip_0_save").click().run()
         assert not app.exception
         record, = RequestStore(database).list()
@@ -72,3 +84,11 @@ def test_bisleri_unloading_charges_follow_the_uploaded_invoice(
             data = json.loads(data)
         assert data["Unloading Charges"] == 300.25
         assert data["Invoice No."] == "MUMCIN270123456"
+        assert record["total_advance"] == 2000
+        assert record["balance_amount"] == 6300.25
+        if ownership == "Own":
+            assert record["revenue"] == data["Revenue"] == 8300.25
+            assert record["transporter_freight"] == 0
+        else:
+            assert record["transporter_freight"] == data["Transporter Freight"] == 8300.25
+            assert record["revenue"] == 8000

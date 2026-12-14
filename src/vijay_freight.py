@@ -60,6 +60,13 @@ def saved_customers(rows):
                 continue
         name = data.get("Customer Name") if isinstance(data, dict) else None
         if name:
+            if data.get("_unloading_in_revenue"):
+                # The new entry adds its own unloading charge to this base.
+                # Older trips with a separately recorded charge have no flag.
+                total = freight_amount(row.get("revenue"))
+                unloading = freight_amount(data.get("Unloading Charges")) or 0
+                if total is not None:
+                    row = {**row, "revenue": round(total - unloading, 2)}
             customers.append((name, row))
     return customers
 

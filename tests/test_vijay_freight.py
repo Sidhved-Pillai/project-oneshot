@@ -126,3 +126,14 @@ for index, (old, suggestion) in enumerate([
     assert [field.value for field in app.number_input] == [
         3844.0, 5873.0, 7309.0, None, None, None, None, None, None, 0.0,
     ]
+
+
+def test_remembered_freight_reuses_the_base_without_unloading():
+    row = {"created_by": "Vijay", "trip_date": "2026-11-01", "from_location": "Vasai",
+           "to_location": "Pen", "dtr_data": {"Customer Name": "New Customer",
+           "Unloading Charges": 1000, "_unloading_in_revenue": True}, "revenue": 9000}
+    assert revenue_freight("New Customer", "Vasai", "Pen", date(2026, 12, 1), "",
+                           saved_customers([row])) == 8000
+    legacy = {**row, "dtr_data": {"Customer Name": "New Customer", "Unloading Charges": 1000}}
+    assert revenue_freight("New Customer", "Vasai", "Pen", date(2026, 12, 1), "",
+                           saved_customers([legacy])) == 9000

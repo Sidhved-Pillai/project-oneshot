@@ -979,6 +979,21 @@ def file_values(files, preferred_filename=None):
     return {"source_filename": source["filename"] if source else "", "source_mime_type": source["mime_type"] if source else "", "source_image": source["data"] if source else None}
 
 
+def trip_freight(values):
+    """Apply unloading to own-workflow revenue or outside transporter freight."""
+    revenue = values["revenue"]
+    transporter = float(applicable_transporter_freight(
+        values["ownership_type"], values["transporter_freight"],
+    ))
+    unloading = number(values.get("unloading_charges"))
+    if unloading:
+        if values.get("simplified") or is_own_vehicle(values["ownership_type"]):
+            revenue = round(number(revenue) + unloading, 2)
+        else:
+            transporter = round(transporter + unloading, 2)
+    return revenue, transporter
+
+
 def trip_payload(v, files, invoice_filename=None):
     if v.get('custom_company_name') and is_saint_gobain_name(v.get('company_name')):
         raise ValueError('Select Saint Gobain - Gyproc or Saint Gobain - Weber.')
@@ -1002,10 +1017,10 @@ def trip_payload(v, files, invoice_filename=None):
     billtee = number(v["billtee"])
     repairs_maintenance = number(v.get("repairs_maintenance"))
     toll_expense = number(v.get("toll_expense"))
-    transporter_freight = float(applicable_transporter_freight(v["ownership_type"], v["transporter_freight"]))
+    revenue, transporter_freight = trip_freight(v)
     if current_user == "Vijay":
         finance = vijay_finance_summary(
-            v["revenue"], v["upi"], v["diesel_advance"], v["cash_advance"],
+            revenue, v["upi"], v["diesel_advance"], v["cash_advance"],
             v["rtgs_advance"], toll_expense, billtee,
         )
         total, total_advance, balance = (
@@ -1016,7 +1031,7 @@ def trip_payload(v, files, invoice_filename=None):
         total_advance = total
         if current_user == 'Ajit':
             total += number(v.get('halting_charges')) + number(v.get('loading_charges'))
-        balance = number(v["revenue"]) - total
+        balance = number(revenue) - total
     else:
         summary = advance_summary(transporter_freight, *payments.values(), billtee)
         total, balance = float(summary["total_advance"]), float(summary["balance_payable"])
@@ -1026,7 +1041,7 @@ def trip_payload(v, files, invoice_filename=None):
         "Vehicle Type": capacity, "Own/Outside Veh.": v["ownership_type"], "From": origin,
         "To": destination, "LR No.": v["lr_number"], "Invoice No.": v["invoice_number"],
         "Customer Name": clean_text(v.get("customer_name")),
-        "Revenue": v["revenue"], "Transporter Freight": transporter_freight, "RTGS ADVANCE": v["rtgs_advance"],
+        "Revenue": revenue, "Transporter Freight": transporter_freight, "RTGS ADVANCE": v["rtgs_advance"],
         "Cash Adv.": v["cash_advance"], "UPI": v["upi"], "Diesel Adv.": v["diesel_advance"], "Billtee": billtee, "Total Adv.": total_advance,
         "Diesel Qty": number(v.get("diesel_quantity")), "Diesel Rate": number(v.get("diesel_rate")),
         "Balance Amt.": balance, "Toll Expense": toll_expense, "Repairs & Maintenance": repairs_maintenance,
@@ -1038,6 +1053,8 @@ def trip_payload(v, files, invoice_filename=None):
         dtr["Shipment No."] = shipment
     if v.get("unloading_charges") is not None:
         dtr["Unloading Charges"] = v["unloading_charges"]
+        if v.get("simplified") or is_own_vehicle(v["ownership_type"]):
+            dtr["_unloading_in_revenue"] = True
     if v.get('custom_company_name'):
         dtr['_custom_company_name'] = True
     if current_user == "Ashok":
@@ -1058,7 +1075,7 @@ def trip_payload(v, files, invoice_filename=None):
             *(name for name, amount in payments.items() if amount),
             *(["Toll Expense"] if toll_expense else []),
             *(["Billtee"] if billtee else []),
-        ]), "revenue": v["revenue"],
+        ]), "revenue": revenue,
         "transporter_freight": transporter_freight, "rtgs_advance": v["rtgs_advance"], "cash_advance": v["cash_advance"],
         "upi": v["upi"], "diesel_quantity": number(v.get("diesel_quantity")) or None,
         "diesel_advance": v["diesel_advance"], "total_advance": total_advance,
@@ -1514,9 +1531,12 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
                 placeholder="e.g., Tyre puncture repair") if number(v["repairs_maintenance"]) > 0 else ""
             if number(v["repairs_maintenance"]) > 0 and not clean_text(v["repair_reason"]):
                 st.caption("Reason is required when Repairs & Maintenance has an amount.")
+        revenue, transporter_freight = trip_freight(v)
+        if own_workflow and number(v.get("unloading_charges")):
+            revenue_target.caption(f"Revenue freight including unloading {format_inr(revenue)}")
         if current_user == "Vijay":
             finance = vijay_finance_summary(
-                v["revenue"], v["upi"], v["diesel_advance"], v["cash_advance"],
+                revenue, v["upi"], v["diesel_advance"], v["cash_advance"],
                 v["rtgs_advance"], v["toll_expense"], v["billtee"],
             )
             total, total_advance, balance = (
@@ -1527,9 +1547,9 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
             total_advance = total
             if current_user in {'Ajit', 'Manish'}:
                 total += number(v.get('halting_charges')) + number(v.get('loading_charges'))
-            balance = number(v["revenue"]) - total
+            balance = number(revenue) - total
         else:
-            payment = advance_summary(v["transporter_freight"], *(v[f] for f in PAYMENT_FIELDS.values()), v["billtee"])
+            payment = advance_summary(transporter_freight, *(v[f] for f in PAYMENT_FIELDS.values()), v["billtee"])
             total, balance = float(payment["total_advance"]), float(payment["balance_payable"])
             total_advance = total
         if sid_preview:
@@ -1547,16 +1567,16 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
                 loss_class = " negative" if balance < 0 else ""
                 summary[1].markdown(f'<div class="profit-loss-card{loss_class}"><span>Profit / Loss</span><strong>{format_inr(balance)}</strong></div>', unsafe_allow_html=True)
             else:
-                trip_expense = number(v['transporter_freight']) + number(v.get('halting_charges')) + number(v.get('loading_charges'))
+                trip_expense = transporter_freight + number(v.get('halting_charges')) + number(v.get('loading_charges'))
                 summary[0].metric("Total advance", format_inr(total_advance))
                 summary[1].metric("Balance payable", format_inr(balance))
                 summary[2].metric("Total Expense", format_inr(trip_expense))
-                summary[3].metric("Profit / Loss", format_inr(number(v['revenue']) - trip_expense))
+                summary[3].metric("Profit / Loss", format_inr(number(revenue) - trip_expense))
         else:
             summary = (totals_panel if sid_preview else st).columns(3 if current_user == "Vijay" or not own_workflow else 2)
             metric_offset = 0
             if not own_workflow:
-                summary[0].metric("Transporter freight", format_inr(number(v["transporter_freight"])))
+                summary[0].metric("Transporter freight", format_inr(transporter_freight))
                 metric_offset = 1
             if current_user == "Vijay":
                 summary[0].metric("Total Expense", format_inr(total))
@@ -2268,9 +2288,10 @@ def render_new_entry():
                         preview_only = (save_disabled or values.get('revenue') is None
                                         or not values.get('from_location') or not values.get('to_location'))
                         if preview_only:
+                            revenue, _ = trip_freight(values)
                             payload = {**probe, 'trip_date': values['date'], 'vehicle_number': values['vehicle_number'],
                                        'from_location': values['from_location'], 'to_location': values['to_location'],
-                                       'revenue': values.get('revenue')}
+                                       'revenue': revenue}
                         else:
                             payload = {**trip_payload(values, files, invoice_filename), 'created_by': current_user}
                         st.session_state['_entry_duplicate_prompt'] = identifiers
