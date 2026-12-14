@@ -11,7 +11,7 @@ import streamlit as st
 from .number_format import format_inr
 from .entry_duplicates import EntryDuplicateReview
 from .entry_duplicate_ui import REVIEW_KEY, review_entry_duplicates
-from .vijay_workbook import FIELDS, prepare_row, read_workbook
+from .vijay_workbook import FIELDS, TRIP_UPLOAD_COLUMNS, prepare_upload_records, read_workbook
 
 
 LOGGER = logging.getLogger(__name__)
@@ -125,9 +125,10 @@ def render_workbook(store, owner, make_payload):
         published = draft['published']
         _heading(
             'Sent to Records <span>✓</span>' if published else 'Import Complete <span>✓</span>',
-            f'{len(rows):,} records from the Excel file have been sent to Records.' if published else
+            f'{draft.get("record_count", len(rows)):,} records have been sent to Records.' if published else
             f'All {len(rows):,} records from the Excel file have been processed and are ready for review.',
         )
+        trip_upload = all(row.get('trip_upload') for row in rows)
         editor_key = f'vijay_grid_{draft["id"]}'
         base_key = f'{editor_key}_base'
         if base_key not in st.session_state:
@@ -154,7 +155,7 @@ def render_workbook(store, owner, make_payload):
         prepared, errors = [], []
         for index, row in enumerate(rows, 1):
             try:
-                prepared.append(make_payload(prepare_row(row)))
+                prepared.extend([make_payload(values) for values in prepare_upload_records(row)])
             except ValueError as exc:
                 errors.append(f'Entry {index} ({row["source"]}) · {exc}')
 
@@ -170,7 +171,11 @@ def render_workbook(store, owner, make_payload):
         with st.container(key='vijay_grid_card'):
             label, autosaving, clear = st.columns([4, 1.1, 0.9], vertical_alignment='center')
             label.subheader(f'Extracted Entries ({len(rows):,})')
-            label.caption('Workbook sent to Records.' if published else 'Review and edit the entries. Changes are saved as you finish each cell.')
+            if not published:
+                label.caption('Review and edit the entries. Changes are saved as you finish each cell.')
+                repairs = sum(record['report_scope'] == 'Expense' for record in prepared)
+                if trip_upload and repairs:
+                    label.caption(f'{repairs:,} repair and maintenance entries will be saved under Direct Expenses.')
             error = st.session_state.get('vijay_autosave_error')
             if not published:
                 if error:
@@ -201,12 +206,16 @@ def render_workbook(store, owner, make_payload):
                 with st.expander(f'{len(errors):,} entries need review'):
                     st.text('\n'.join(errors))
             cells = [row['cells'] for row in rows] if published else st.session_state[base_key]
-            frame = pd.DataFrame(cells, columns=FIELDS).fillna('')
+            columns = TRIP_UPLOAD_COLUMNS if trip_upload else [field for field in FIELDS if field != 'Sr. No.']
+            frame = pd.DataFrame(cells, columns=list(columns)).fillna('')
             frame.index = range(1, len(frame) + 1)
             frame.index.name = 'Sr. No.'
             st.data_editor(frame, key=editor_key, height=390, width='stretch', disabled=published,
-                           on_change=autosave if not published else None,
-                           column_config={
+                           on_change=autosave if not published else None, hide_index=trip_upload,
+                           column_config={**{
+                               field: st.column_config.TextColumn(label)
+                               for field, label in TRIP_UPLOAD_COLUMNS.items() if trip_upload
+                           },
                                'Company Name': st.column_config.TextColumn(width=260),
                                'Revenue Freight': st.column_config.TextColumn('Revenue Freight (₹)', width=150),
                                'Record Type': st.column_config.SelectboxColumn(options=['Trip', 'Direct Expense', 'Expense']),
@@ -229,7 +238,7 @@ def render_workbook(store, owner, make_payload):
                     st.error('The workbook changed. Close this review and send the workbook again.')
                     return
                 try:
-                    save({**draft, 'published': True}, payloads, review_approved=approved)
+                    save({**draft, 'published': True, 'record_count': len(payloads)}, payloads, review_approved=approved)
                 except EntryDuplicateReview as exc:
                     st.session_state[REVIEW_KEY] = {
                         'user': owner, 'payloads': payloads, 'groups': exc.groups, 'version': version,

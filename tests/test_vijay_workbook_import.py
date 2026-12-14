@@ -1,0 +1,65 @@
+import datetime as dt
+from io import BytesIO
+import json
+
+from openpyxl import Workbook
+from streamlit.testing.v1 import AppTest
+
+from src.request_store import RequestStore
+from src.vijay_workbook import read_workbook
+from tests.test_report_studio import apply, report_source
+
+
+def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
+    path = tmp_path / 'vijay.db'
+    db_url = f'sqlite:///{path}'
+    monkeypatch.setenv('DATABASE_URL', db_url)
+    monkeypatch.setattr('src.entry_drafts.entry_draft_bridge', lambda user: None)
+    workbook = Workbook()
+    workbook.active.append([
+        'Sr. No.', 'Date', 'Invoice No.', 'Vehicle No.', 'From', 'Customer Name',
+        'To', 'Vehicle Capacity', 'Case', 'Jar', 'Revenue Freight', 'Diesel Amount',
+        'RTGS', 'Toll', 'Unloading expense', 'Repairs & Maintence',
+    ])
+    workbook.active.append([
+        1, dt.date(2026, 11, 10), 'VJ-0001', 'MH04HD4001', 'Andheri', 'Test Customer',
+        'Pune', '10 Ton', 15, 10, 1000, '₹100', 200, 40, 30, 60,
+    ])
+    content = BytesIO()
+    workbook.save(content)
+    rows = read_workbook('trips.xlsx', content.getvalue())
+    store = RequestStore(db_url)
+    store.save_workbook_draft('Vijay', None, {
+        'name': 'trips.xlsx', 'size': len(content.getvalue()), 'rows': rows,
+        'published': False, 'id': 'test-workbook',
+    })
+    app = AppTest.from_file('app.py', default_timeout=30)
+    app.session_state['authenticated'] = True
+    app.session_state['authenticated_user'] = 'Vijay'
+    app.session_state['is_special_member'] = False
+    app.run()
+    assert not app.exception
+    assert not store.dashboard_snapshot(include_payments=False, include_logs=False)[0]
+    next(button for button in app.button if button.label == 'Send to Records').click().run()
+    assert not app.exception
+    assert not app.error, [item.value for item in app.error]
+    assert not app.text, [item.value for item in app.text]
+    saved, *_ = store.dashboard_snapshot(include_payments=False, include_logs=False)
+    trip, = [row for row in saved if row['report_scope'] == 'DTR']
+    expense, = [row for row in saved if row['report_scope'] == 'Expense']
+    assert trip['created_by'] == expense['created_by'] == 'Vijay'
+    assert trip['rtgs_advance'] == 200 and trip['diesel_advance'] == 100
+    assert trip['amount'] == 370 and trip['balance_amount'] == 630
+    assert expense['amount'] == 60 and expense['invoice_number'] == 'VJ-0001'
+    assert json.loads(expense['dtr_data'])['categories']['Repair and maintenance'] == 60
+    assert next(button for button in app.button if button.label == 'Send to Records').disabled
+
+    reports = AppTest.from_string(report_source(path)).run()
+    apply(reports, 'DTR')
+    review = reports.dataframe[0].value
+    uploaded, = review.loc[review['Customer Name'] == 'Test Customer'].to_dict('records')
+    assert tuple(float(uploaded[field]) for field in ('Case', 'Jar', 'Unloading Expense')) == (15, 10, 30)
+    assert 'Repair and maintenance' in ' '.join(review['Remark'])
+    apply(reports, 'RTGS')
+    rtgs = reports.session_state['_rtgs_badge_table']['frame']
+    assert rtgs['Invoice No.'].tolist() == ['TEST-INV']

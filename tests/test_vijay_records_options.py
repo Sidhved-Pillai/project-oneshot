@@ -17,7 +17,7 @@ def test_vijay_bulk_import_and_pending_matching_are_removed():
     assert "'Download Excel'" in source
 
 
-def test_vijay_new_entry_opens_the_trip_form(tmp_path, monkeypatch):
+def test_vijay_new_entry_opens_the_excel_uploader(tmp_path, monkeypatch):
     from streamlit.testing.v1 import AppTest
 
     monkeypatch.setenv('DATABASE_URL', f"sqlite:///{tmp_path / 'vijay.db'}")
@@ -29,6 +29,6 @@ def test_vijay_new_entry_opens_the_trip_form(tmp_path, monkeypatch):
 
     assert not app.exception
     new_entry = next(tab for tab in app.tabs if tab.label == 'New Entry')
-    assert new_entry.text_input(key='trip_0_invoice_number').label == 'Invoice number *'
-    assert new_entry.text_input(key='trip_0_vehicle_number').label == 'Vehicle number *'
-    assert new_entry.button(key='trip_0_save').label == 'Save and Add Another'
+    uploader, = new_entry.get('file_uploader')
+    assert uploader.proto.label == 'Upload Excel File'
+    assert list(uploader.proto.type) == ['.xls', '.xlsx']

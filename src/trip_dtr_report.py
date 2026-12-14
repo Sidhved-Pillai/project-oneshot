@@ -16,7 +16,9 @@ DTR_REVIEW_COLUMNS = [
     "Benificiary Name", "Transporter Name", "Veh Placed by", "LR Status",
     "Received Date", "Remark",
 ]
-OPERATIONAL_DTR_COLUMNS = [column for column in DTR_REVIEW_COLUMNS if column != "Review Notes"]
+OPTIONAL_TRIP_COLUMNS = ["Unloading Expense", "Case", "Jar"]
+DTR_REVIEW_COLUMNS += OPTIONAL_TRIP_COLUMNS
+OPERATIONAL_DTR_COLUMNS = [column for column in DTR_REVIEW_COLUMNS if column not in ["Review Notes", *OPTIONAL_TRIP_COLUMNS]]
 SHYAM_REMARKS = "Shyam's Remarks"
 EXPORT_NAMES = {"Compnay Name": "Company Name", "UPI": "UPI "}
 
@@ -29,8 +31,11 @@ def edited_dtr_frame(display_frame):
 
 def export_operational_dtr(df):
     output = BytesIO()
-    columns = [*OPERATIONAL_DTR_COLUMNS, SHYAM_REMARKS] if SHYAM_REMARKS in df else OPERATIONAL_DTR_COLUMNS
-    safe = df.reindex(columns=columns).copy()
+    extra = [column for column in OPTIONAL_TRIP_COLUMNS
+             if column in df and df[column].fillna('').ne('').any()]
+    if SHYAM_REMARKS in df:
+        extra.append(SHYAM_REMARKS)
+    safe = df.reindex(columns=[*OPERATIONAL_DTR_COLUMNS, *extra]).copy()
     safe['Invoice No.'] = safe['Invoice No.'].map(dtr_invoice_text)
     safe = safe.rename(columns=EXPORT_NAMES)
     date_columns = ["Date", "Received Date"]

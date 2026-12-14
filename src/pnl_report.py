@@ -90,7 +90,7 @@ def _category_total(expense_rows, *names):
 
 def _additional_trip_costs(rows):
     return sum(_amount(row.get('dtr_data', {}), field)
-               for row in rows for field in ('Halting Charges','Loading Charges'))
+               for row in rows for field in ('Halting Charges', 'Loading Charges', 'Unloading Expense'))
 
 
 def _trip_amount(row, field, dtr_field):

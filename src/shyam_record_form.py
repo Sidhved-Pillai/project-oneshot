@@ -45,7 +45,7 @@ def record_form(display, evidence, request_number, locked, branches, load_eviden
             ('2. Vehicle information', ['Driver Name','Vehicle','Vehicle Capacity','Own / Outside','Vehicle Placed By']),
             ('3. Beneficiary details', ['Transporter Name','Beneficiary','Account Number','IFSC']),
             ('4. Payment details', ['Revenue','Transporter Freight','UPI','Diesel','Cash','RTGS','Billtee',
-                                    'Diesel Qty','Diesel Rate','Add Pumps','Card Name','Toll Expense',
+                                    'Diesel Qty','Diesel Rate','Add Pumps','Card Name','Toll Expense','Unloading Expense',
                                     'Repairs & Maintenance','Reason','Profit / Loss']),
         ]
         for heading, fields in sections + ([] if empty_vehicle else [('Expense details', [key for key in display if key not in

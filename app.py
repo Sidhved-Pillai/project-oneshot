@@ -99,6 +99,7 @@ from src.operational_dates_v2 import OPERATIONS_START
 from src.access_control_v2 import LIMITED_RECORD_BRANCH
 from src.entry_duplicate_ui_v2 import REVIEW_KEY, review_entry_duplicates
 from src.entry_duplicates import EntryDuplicateReview, matching_entry_groups
+from src.vijay_workbook_ui import render_workbook
 from src.vijay_finance import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers
 from src.records_filter_url import encode_filters
 from src.records_refresh import replace_saved_record
@@ -1120,6 +1121,38 @@ def is_vijay_workbook_record(row):
     return row.get("created_by") == "Vijay" and bool(unpack(row.get("dtr_data")).get("_vijay_workbook"))
 
 
+def vijay_workbook_payload(values):
+    is_expense = values["is_expense"]
+    values = {**values, "branch": canonical_branch(values["branch"])}
+    payload = expense_payload(values, []) if is_expense else trip_payload(values, [])
+    payload.update(created_by="Vijay", payment=values["payment"])
+    dtr = payload["dtr_data"]
+    dtr["_vijay_workbook"] = True
+    if values.get("trip_upload"):
+        payload["rtgs_data"] = {}
+        dtr["_vijay_trip_upload"] = True
+    if is_expense:
+        dtr.update({"Diesel Qty": values["diesel_quantity"], "Diesel Rate": values["diesel_rate"]})
+        payload["diesel_quantity"] = values["diesel_quantity"] or None
+        payload["company_name"] = values["company_name"]
+    else:
+        payload["report_scope"] = "DTR"
+        dtr["LR No."] = values["lr_number"] or values["invoice_number"]
+        additional_cost = values["repairs_maintenance"]
+        if values.get("trip_upload") or values.get("unloading_expense"):
+            unloading = values["unloading_expense"]
+            dtr["Unloading Expense"] = unloading
+            additional_cost += unloading
+            if unloading:
+                payload["payment_mode"] = ", ".join(filter(None, (payload["payment_mode"], "Unloading Expense")))
+        payload["amount"] += additional_cost
+        payload["balance_amount"] -= additional_cost
+        dtr["Balance Amt."] = payload["balance_amount"]
+        if values["remarks"]:
+            payload["notes"] = dtr["Remark"] = values["remarks"]
+    return payload
+
+
 def page_intro(kicker, title, description, icon):
     eyebrow = f'<div class="eyebrow">{kicker}</div>' if kicker else ""
     st.markdown(
@@ -1827,7 +1860,9 @@ def view_record(row):
             "Toll Expense": number(raw.get("Toll Expense")),
             "Profit / Loss": number(row.get("balance_amount")),
         })
-        if not is_vijay_record or is_imported:
+        if "Unloading Expense" in raw:
+            display["Unloading Expense"] = number(raw["Unloading Expense"])
+        if not is_vijay_record or (is_imported and not raw.get("_vijay_trip_upload")):
             if not is_vijay_record:
                 display.pop("Billtee", None)
             display.update({
@@ -1867,6 +1902,7 @@ def view_record(row):
         billtee = number(item.get("Billtee"))
         repairs_maintenance = number(item.get("Repairs & Maintenance"))
         toll_expense = number(item.get("Toll Expense"))
+        unloading_expense = number(item.get("Unloading Expense"))
         update_values = {
             "trip_date": edited_trip_date, "branch": clean_text(item["Branch"]),
             "company_name": clean_text(item['Company']) if item.get('_custom_company_name') else canonical_company(item["Company"], KNOWN_COMPANIES), "vehicle_number": canonical_vehicle_number(item["Vehicle"]),
@@ -1919,7 +1955,7 @@ def view_record(row):
             if is_vijay_record:
                 finance = vijay_finance_summary(
                     item["Revenue"], item["UPI"], item["Diesel"], item["Cash"], item["RTGS"],
-                    toll_expense + (repairs_maintenance if is_imported else 0), billtee,
+                    toll_expense + unloading_expense + (repairs_maintenance if is_imported else 0), billtee,
                 )
                 total, total_advance, balance = (
                     finance["total_expense"], finance["total_advance"], finance["profit_loss"],
@@ -1963,6 +1999,8 @@ def view_record(row):
                 updated_dtr['_custom_company_name'] = True
             if current_user == "Ashok" and clean_text(row.get("created_by")) == "Ashok":
                 updated_dtr["_beneficiary_profile_version"] = 2
+            if "Unloading Expense" in raw:
+                updated_dtr["Unloading Expense"] = unloading_expense
             if is_vijay_record:
                 updated_dtr.update({'Case':number(item.get('Case')), 'Jar':number(item.get('Jar'))})
             updated_rtgs = {
@@ -1976,6 +2014,7 @@ def view_record(row):
                     [
                         *(name for name in ("RTGS", "Cash", "UPI", "Diesel") if number(item.get(name))),
                         *(["Toll Expense"] if toll_expense else []),
+                        *(["Unloading Expense"] if unloading_expense else []),
                         *(["Billtee"] if billtee else []),
                     ]
                 ),
@@ -2346,7 +2385,10 @@ def render_new_entry():
 
 if new_tab is not None:
     with new_tab:
-        render_new_entry()
+        if current_user == "Vijay":
+            render_workbook(store, current_user, vijay_workbook_payload)
+        else:
+            render_new_entry()
 
 @st.fragment
 def render_direct_expenses():
@@ -2976,9 +3018,13 @@ def render_generate_reports():
                 with search_col:
                     search = st.text_input("Search DTR",placeholder="Search by Invoice No., Vehicle No., Route, Customer…",label_visibility="collapsed",key="report_dtr_search_v4",icon=":material/search:")
                 display_frame = frame.rename(columns={"Compnay Name": "Company Name"})
+                hidden_columns = {
+                    column: None for column in ("Unloading Expense", "Case", "Jar")
+                    if not display_frame[column].fillna("").ne("").any()
+                }
                 editor_key = dtr_editor_key(ordered_trips, start.isoformat(), end.isoformat())
                 edited_display_frame = report_editor(display_frame, editor_key, 'report_dtr_grid', search,
-                    disabled=disabled_columns, column_config={"Sr No.":st.column_config.NumberColumn(width=65),"Company Name":st.column_config.TextColumn(width=270),
+                    disabled=disabled_columns, column_config={**hidden_columns,"Sr No.":st.column_config.NumberColumn(width=65),"Company Name":st.column_config.TextColumn(width=270),
                         "Date":st.column_config.Column(width=105),"Vehicle No.":st.column_config.TextColumn(width=125),
                         "Vehicle Type":st.column_config.TextColumn(width=100),
                         **({SHYAM_REMARKS: st.column_config.TextColumn(width=300)} if disabled_columns else {})})

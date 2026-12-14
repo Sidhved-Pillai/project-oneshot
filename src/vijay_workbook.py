@@ -13,10 +13,10 @@ MAX_UPLOAD_MB = 200
 NUMBERS = (
     'Revenue Freight', 'Transporter Freight', 'RTGS', 'Cash', 'UPI', 'Diesel',
     'Diesel Qty', 'Diesel Rate', 'Toll Expense', 'Repairs & Maintenance',
-    'Billtee', 'Payment', 'Card', 'Amount', *REPORT_EXPENSE_COLUMNS,
+    'Billtee', 'Unloading Expense', 'Payment', 'Card', 'Amount', *REPORT_EXPENSE_COLUMNS,
 )
 FIELDS = (
-    'Record Type', 'Branch', 'Company Name', 'Date', 'Driver Name', 'Vehicle Number',
+    'Sr. No.', 'Record Type', 'Branch', 'Company Name', 'Date', 'Driver Name', 'Vehicle Number',
     'Vehicle Capacity', 'Own / Outside', 'From', 'To', 'Invoice Number', 'Revenue Freight',
     'LR Number', 'Beneficiary Name', 'Account Number', 'IFSC Code', 'Transporter Name',
     'Vehicle Placed By', 'Customer Name', 'Diesel Pump Name', 'Card Name', 'Cardholders Name',
@@ -34,10 +34,22 @@ HEADERS = {header_key(field): field for field in FIELDS}
 HEADERS.update({
     'type': 'Own / Outside', 'capacity': 'Vehicle Capacity', 'vehicleno': 'Vehicle Number',
     'invoiceno': 'Invoice Number', 'lrno': 'LR Number', 'revenue': 'Revenue Freight',
+    'dieselamount': 'Diesel', 'toll': 'Toll Expense',
+    'repairsmaintence': 'Repairs & Maintenance', 'repairsmaintenence': 'Repairs & Maintenance',
 })
 # The workbook has different columns for trip repairs and direct-expense repairs.
 HEADERS['repairsmaintenance'] = 'Repairs & Maintenance'
 HEADERS['repairandmaintenance'] = 'Repair and maintenance'
+
+
+TRIP_UPLOAD_COLUMNS = {
+    'Sr. No.': 'Sr. No.', 'Date': 'Date', 'Invoice Number': 'Invoice No.',
+    'Vehicle Number': 'Vehicle No.', 'From': 'From', 'Customer Name': 'Customer Name',
+    'To': 'To', 'Vehicle Capacity': 'Vehicle Capacity', 'Case': 'Case', 'Jar': 'Jar',
+    'Revenue Freight': 'Revenue Freight', 'Diesel': 'Diesel Amount', 'RTGS': 'RTGS',
+    'Toll Expense': 'Toll', 'Unloading Expense': 'Unloading Expense',
+    'Repairs & Maintenance': 'Repairs & Maintenance',
+}
 
 
 def cell_text(value, format_code=''):
@@ -101,16 +113,21 @@ def read_workbook(filename, content):
                 candidate = {i: HEADERS[header_key(value)] for i, value in enumerate(cells) if header_key(value) in HEADERS}
                 if 'Date' in candidate.values() and len(candidate) >= 2:
                     mapping = candidate
+                    trip_upload = 'Company Name' not in mapping.values() and {
+                        'Invoice Number', 'Vehicle Number', 'From', 'To', 'Customer Name',
+                    }.issubset(mapping.values())
                 continue
             row = {field: cells[i] for i, field in mapping.items() if i < len(cells) and cells[i]}
-            if not row:
+            if not row.keys() - {'Sr. No.'}:
                 continue
-            if not row.get('Record Type'):
+            if trip_upload:
+                row.update({'Record Type': 'Trip', 'Branch': 'Andheri', 'Company Name': 'Bisleri International Private Limited'})
+            elif not row.get('Record Type'):
                 has_expense = row.get('Expense Heading') or any(
                     row.get(name, '') not in ('', '0', '0.00') for name in REPORT_EXPENSE_COLUMNS
                 )
                 row['Record Type'] = 'Direct Expense' if has_expense or 'expense' in title.casefold() else 'Trip'
-            output.append({'source': f'{title}, row {index}', 'cells': row})
+            output.append({'source': f'{title}, row {index}', 'cells': row, 'trip_upload': trip_upload})
     if not output:
         raise ValueError('No entries found. Include a Date column and the Records workbook headers.')
     return output
@@ -144,6 +161,12 @@ def prepare_row(row):
         except ValueError as exc:
             raise ValueError(f'{field}. {exc}') from None
     date = date_value(cells.get('Date', ''))
+    if row.get('trip_upload'):
+        for field in ('Case', 'Jar'):
+            try:
+                values[field] = amount(cells.get(field))
+            except ValueError as exc:
+                raise ValueError(f'{field}. {exc}') from None
     if date.year < 2026:
         raise ValueError('Choose a date in 2026 or later.')
     kind = header_key(cells.get('Record Type'))
@@ -191,11 +214,28 @@ def prepare_row(row):
         'diesel_advance': values['Diesel'], 'diesel_quantity': values['Diesel Qty'], 'diesel_rate': values['Diesel Rate'],
         'toll_expense': values['Toll Expense'], 'repairs_maintenance': values['Repairs & Maintenance'],
         'billtee': values['Billtee'], 'card': values['Card'], 'payment': values['Payment'],
+        'unloading_expense': values['Unloading Expense'], 'trip_upload': bool(row.get('trip_upload')),
         'repair_reason': cells.get('Repair Reason', ''), 'diesel_pump_name': cells.get('Diesel Pump Name', ''),
         'card_name': cells.get('Card Name', ''), 'cardholders_name': cells.get('Cardholders Name', ''),
-        'remarks': cells.get('Remarks', ''), 'cases': cells.get('Case', ''), 'jars': cells.get('Jar', ''),
+        'remarks': cells.get('Remarks', ''), 'cases': values.get('Case', cells.get('Case', '')), 'jars': values.get('Jar', cells.get('Jar', '')),
         **{f'{name}_period': value for name, value in periods.items()}, 'is_expense': is_expense,
     }
+
+
+def prepare_upload_records(row):
+    values = prepare_row(row)
+    repair = values['repairs_maintenance']
+    if not row.get('trip_upload') or not repair:
+        return [values]
+    return [
+        {**values, 'repairs_maintenance': 0},
+        {
+            **values, 'is_expense': True, 'Repair and maintenance': repair,
+            'revenue': 0, 'rtgs_advance': 0, 'diesel_advance': 0, 'diesel_quantity': 0,
+            'diesel_rate': 0, 'cash_advance': 0, 'upi': 0, 'card': 0, 'payment': 0,
+            'remarks': f"Repair and maintenance for trip {values['invoice_number']}",
+        },
+    ]
 
 
 def check_duplicate_trips(records, existing):
