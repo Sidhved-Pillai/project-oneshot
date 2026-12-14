@@ -37,6 +37,15 @@
   <script>
     const workspace = document.getElementById('workspace');
     const launch = document.getElementById('launch');
+    if (location.search) {
+      const target = new URL(workspace.getAttribute('src'), location.href);
+      for (const [key, value] of new URLSearchParams(location.search)) {
+        if (key !== 'embed') target.searchParams.append(key, value);
+      }
+      workspace.src = target.href;
+      // Bookmarks and new installations should use the canonical launcher URL.
+      history.replaceState(null, '', location.pathname);
+    }
     const started = Date.now();
     const timer = setInterval(() => {
       try {

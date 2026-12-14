@@ -7,7 +7,7 @@ from src.ajit_navigation import render_ajit_navigation_styles
 from src.mobile_resume import render_mobile_resume_styles
 from src.entry_drafts import entry_draft_bridge
 from src.cloud_chrome import hide_manage_app
-import src.web_install  # Register the dedicated install page before authentication.
+from src.web_install import route_to_install_page
 import base64
 import hashlib
 import hmac
@@ -113,6 +113,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 hide_manage_app()
+route_to_install_page()
 STORE_INTERFACE_VERSION = 48
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
