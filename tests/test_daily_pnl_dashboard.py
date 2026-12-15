@@ -116,6 +116,30 @@ def test_duplicates_section_only_rendered_for_sid():
         assert len([b for b in ui.button if b.key.startswith('pl_open_')]) == 3
 
 
+def test_branch_count_uses_trip_dates_and_excludes_direct_expenses():
+    from src.pnl_dashboard import activity_and_lr
+
+    start = dt.date(2026, 12, 1)
+    end = dt.date(2026, 12, 15)
+    trip = dict(branch='Andheri', report_scope='Both', created_by='Shyam', trip_date=start)
+    rows = [
+        {**trip, 'created_at': '2026-12-16T00:00:00+00:00'},
+        {**trip, 'created_by': 'Manish', 'trip_date': end},
+        {**trip, 'trip_date': start - dt.timedelta(days=1), 'created_at': start},
+        {**trip, 'trip_date': end + dt.timedelta(days=1), 'created_at': end},
+        {**trip, 'report_scope': 'Expense', 'created_at': start},
+        {**trip, 'trip_date': None, 'created_at': start},
+        {**trip, 'is_archived': True},
+        {**trip, 'status': 'Cancelled'},
+    ]
+
+    branches, lr_rows = activity_and_lr(rows, start, end)
+
+    assert branches['Andheri'] == {'Shyam': 1, 'Manish': 1}
+    assert len([row for row in lr_rows if start <= row['date'] <= end]) == 2
+    assert len(lr_rows) == 4  # LR filters can expand beyond the dashboard dates.
+
+
 def test_branch_and_lr_dialogs_use_live_records_and_filters():
     ui = AppTest.from_function(app).run()
     ui.date_input(key='pnl_dashboard_from').set_value(DAY).run()

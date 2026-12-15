@@ -244,13 +244,12 @@ def activity_and_lr(rows, start, end):
     for row in rows:
         if row.get('is_archived') or row.get('status') == 'Cancelled':
             continue
-        branch = canonical_branch(row.get('branch')) or 'Not specified'
-        saved = date_value(row.get('created_at'), local=True) or date_value(row.get('trip_date'))
-        if saved and start <= saved <= end:
-            branches.setdefault(branch, Counter())[row.get('created_by') or 'Not specified'] += 1
         trip_date = date_value(row.get('trip_date'))
         if row.get('report_scope') == 'Expense' or not trip_date:
             continue
+        branch = canonical_branch(row.get('branch')) or 'Not specified'
+        if start <= trip_date <= end:
+            branches.setdefault(branch, Counter())[row.get('created_by') or 'Not specified'] += 1
         raw = data(row.get('dtr_data'))
         lr_rows.append({
             'branch': branch,
