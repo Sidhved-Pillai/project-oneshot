@@ -58,11 +58,23 @@ def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
     new_entry = next(tab for tab in app.tabs if tab.label == 'New Entry')
     assert len(new_entry.get('file_uploader')) == 1
 
+    records = next(tab for tab in app.tabs if tab.label == 'Records')
+    for widget in records.date_input:
+        widget.set_value(dt.date(2026, 11, 10))
+    next(button for button in records.button if button.label == 'Apply Filters').click().run()
+    receipt = app.checkbox(key=f"receipt_draft_{trip['request_number']}")
+    receipt.check().run()
+    assert not app.exception
+    assert app.checkbox(key=f"receipt_draft_{trip['request_number']}").value
+    receipt_data = json.loads(store.get(trip['request_number'])['dtr_data'])
+
     reports = AppTest.from_string(report_source(path)).run()
     apply(reports, 'DTR')
     review = reports.dataframe[0].value
     uploaded, = review.loc[review['Customer Name'] == 'Test Customer'].to_dict('records')
     assert tuple(float(uploaded[field]) for field in ('Case', 'Jar', 'Unloading Expense')) == (15, 10, 30)
+    assert uploaded['LR Status'] == 'Received'
+    assert uploaded['Received Date'] == receipt_data['Received Date']
     assert 'Repair and maintenance' in ' '.join(review['Remark'])
     apply(reports, 'RTGS')
     rtgs = reports.session_state['_rtgs_badge_table']['frame']

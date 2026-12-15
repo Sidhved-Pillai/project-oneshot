@@ -117,7 +117,7 @@ st.markdown(
 )
 hide_manage_app()
 route_to_install_page()
-STORE_INTERFACE_VERSION = 49
+STORE_INTERFACE_VERSION = 50
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
 NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]
@@ -1700,7 +1700,7 @@ if current_user == 'Sid' and store.legacy_year_repair.get('skipped'):
     st.warning('These older dates need manual review and were not changed: ' + ', '.join(store.legacy_year_repair['skipped']))
 normalization_rows, balance_requests, upi_requests, dashboard_logs = snapshot
 normalization_rows = project_vijay_records(normalization_rows)
-st.session_state.pop("_shyam_saved_receipts", None)
+st.session_state.pop("_saved_lr_receipts", None)
 if not st.session_state.get('_records_edit_request_number'):
     st.session_state.pop('_records_edited_rows', None)
 historical_business_memory = cached_business_memory(normalization_rows)
@@ -2554,9 +2554,9 @@ def record_edit_control(record):
 
 
 def save_invoice_receipt(request_number, key, saved_received):
-    if current_user != 'Shyam':
+    if current_user not in {'Shyam', 'Vijay'}:
         return
-    receipts = st.session_state.setdefault('_shyam_saved_receipts', {})
+    receipts = st.session_state.setdefault('_saved_lr_receipts', {})
     received = st.session_state[key]
     try:
         store.mark_invoice_received(request_number, current_user, received=received)
@@ -2815,7 +2815,7 @@ def render_records():
                         show_notes = False
                 has_delete_column = current_user in FULL_DELETE_USERS or current_user in SELF_DELETE_USERS
                 action_names = ['edit']
-                if current_user == 'Shyam':
+                if current_user == 'Shyam' or (current_user == 'Vijay' and trip_record_count):
                     action_names.append('received')
                 if has_delete_column:
                     action_names.append('delete')
@@ -2883,10 +2883,13 @@ def render_records():
                     with actions['edit']:
                         record_edit_control(record)
                     can_delete_visible_record = current_user == "Ajit" or can_delete_record(current_user, record)
-                    if current_user == 'Shyam' and not is_expense_record:
-                        received = raw.get('_hard_copy_received_by') == 'Shyam'
+                    can_mark_receipt = current_user == 'Shyam' or (
+                        current_user == 'Vijay' and record.get('created_by') == current_user
+                    )
+                    if can_mark_receipt and not is_expense_record:
+                        received = raw.get('_hard_copy_received_by') in {'Shyam', 'Vijay'}
                         key = f'receipt_draft_{request_number}'
-                        st.session_state[key] = st.session_state.get('_shyam_saved_receipts', {}).get(request_number, received)
+                        st.session_state[key] = st.session_state.get('_saved_lr_receipts', {}).get(request_number, received)
                         # Replace the same status element on each tick-only rerun.
                         status_slot = columns[9].empty()
                         with actions['received']:

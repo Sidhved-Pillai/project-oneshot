@@ -70,7 +70,7 @@ def test_invoice_viewer_is_local_and_has_zoom_pan_rotate_controls():
     assert 'https://' not in html
 
 
-def test_record_action_order_and_shyam_only_tick():
+def test_record_action_order_and_receipt_tick():
     from pathlib import Path
     source = Path('app.py').read_text()
     start = source.index("action_names = ['edit']")
@@ -78,8 +78,8 @@ def test_record_action_order_and_shyam_only_tick():
     actions = source[start:end]
     assert "append('balance')" not in actions and "append('upi')" not in actions
     assert actions.index("append('received')") < actions.index("append('delete')")
-    assert "if current_user == 'Shyam':\n                    action_names.append('received')" in actions
-    assert "if current_user == 'Shyam' and not is_expense_record:" in source
+    assert "current_user == 'Vijay' and trip_record_count" in actions
+    assert "if can_mark_receipt and not is_expense_record:" in source
 
 
 @pytest.mark.parametrize('original', [{}, {'LR Status':'Pending', 'Received Date':''},
@@ -114,7 +114,8 @@ def test_legacy_receipt_undo_uses_audit_snapshot(tmp_path):
     assert json.loads(store.get(number)['dtr_data']) == {'LR Status':'Pending','Received Date':'','other':'later edit'}
 
 
-def test_receipt_tick_saves_immediately_and_restores_checkbox_on_failure(tmp_path):
+@pytest.mark.parametrize('member', ['Shyam', 'Vijay'])
+def test_receipt_tick_saves_immediately_and_restores_checkbox_on_failure(tmp_path, member):
     import ast
     from pathlib import Path
 
@@ -122,7 +123,7 @@ def test_receipt_tick_saves_immediately_and_restores_checkbox_on_failure(tmp_pat
 
     db_url = f"sqlite:///{tmp_path / 'tick.db'}"
     store = RequestStore(db_url)
-    number = store.create({'created_by': 'Shyam', 'vehicle_number': 'TEST1', 'trip_date': dt.date(2026, 10, 26),
+    number = store.create({'created_by': member, 'vehicle_number': 'TEST1', 'trip_date': dt.date(2026, 10, 26),
                            'dtr_data': {'LR Status': 'Pending'}})
     tree = ast.parse(Path('app.py').read_text())
     controls = '\n'.join(ast.unparse(node) for node in tree.body
@@ -134,7 +135,7 @@ import streamlit as st
 from sqlalchemy.exc import SQLAlchemyError
 from src.records_store_v18 import RequestStore
 
-current_user = 'Shyam'
+current_user = {member!r}
 store = RequestStore({db_url!r})
 number = {number!r}
 {controls}
@@ -147,7 +148,7 @@ if st.session_state.get('reject_save'):
 
 @st.fragment
 def records():
-    received = json.loads(store.get(number)['dtr_data']).get('_hard_copy_received_by') == 'Shyam'
+    received = json.loads(store.get(number)['dtr_data']).get('_hard_copy_received_by') in {{'Shyam', 'Vijay'}}
     key = f'receipt_draft_{{number}}'
     st.session_state[key] = received
     status, action = st.columns(2)
@@ -180,3 +181,26 @@ records()
     assert not app.exception
     assert json.loads(store.get(number)['dtr_data'])['LR Status'] == 'Pending'
     assert 'LR Pending' in app.markdown[0].value
+
+
+def test_vijay_receipt_is_limited_to_his_trips_and_shared_with_shyam(tmp_path):
+    store = RequestStore(f"sqlite:///{tmp_path / 'vijay-receipts.db'}")
+    trip = {'trip_date': dt.date(2026, 12, 1), 'vehicle_number': 'TEST1'}
+    own = store.create({**trip, 'created_by': 'Vijay', 'report_scope': 'DTR',
+                        'dtr_data': {'_vijay_workbook': True}})
+    other = store.create({**trip, 'created_by': 'Ashok'})
+    expense = store.create({**trip, 'created_by': 'Vijay', 'report_scope': 'Expense'})
+
+    with pytest.raises(ValueError, match='own records'):
+        store.mark_invoice_received(other, 'Vijay')
+    with pytest.raises(ValueError, match='active trip'):
+        store.mark_invoice_received(expense, 'Vijay')
+
+    assert store.mark_invoice_received(own, 'Vijay')
+    data = json.loads(store.get(own)['dtr_data'])
+    assert data['LR Status'] == 'Received'
+    assert data['Received Date'] == dt.datetime.now(ZoneInfo('Asia/Kolkata')).date().isoformat()
+    assert data['_hard_copy_received_by'] == 'Vijay'
+    assert not store.mark_invoice_received(own, 'Shyam')
+    assert store.mark_invoice_received(own, 'Shyam', received=False)
+    assert json.loads(store.get(own)['dtr_data']) == {'_vijay_workbook': True}

@@ -1020,24 +1020,26 @@ class RequestStore(SettlementStore):
 
     def mark_invoice_receipts(self, changes, user):
         """Save a receipt batch in one transaction, including its audit history."""
-        if user != 'Shyam':
-            raise ValueError('Only Shyam can acknowledge invoice hard copies.')
+        if user not in {'Shyam', 'Vijay'}:
+            raise ValueError('Only Shyam and Vijay can acknowledge invoice hard copies.')
         with self.engine.begin() as conn:
             return sum(self.mark_invoice_received(key, user, received=value, _conn=conn)
                        for key, value in sorted(changes.items()))
 
     def mark_invoice_received(self, request_number, user, received=True, _conn=None):
         """Set the desired receipt state atomically, preserving pre-receipt LR fields."""
-        if user != 'Shyam':
-            raise ValueError('Only Shyam can acknowledge invoice hard copies.')
+        if user not in {'Shyam', 'Vijay'}:
+            raise ValueError('Only Shyam and Vijay can acknowledge invoice hard copies.')
         from contextlib import nullcontext
         with (nullcontext(_conn) if _conn is not None else self.engine.begin()) as conn:
             row = conn.execute(select(*REQUEST_METADATA_COLUMNS).where(
                 requests.c.request_number == request_number).with_for_update()).mappings().first()
             if not row or row.get('report_scope') == 'Expense' or row.get('is_archived') or row.get('status') == 'Cancelled':
                 raise ValueError('Choose an active trip record.')
+            if user == 'Vijay' and row.get('created_by') != user:
+                raise ValueError('Vijay can only update LR receipts on his own records.')
             data = json.loads(row.get('dtr_data') or '{}')
-            if (data.get('_hard_copy_received_by') == 'Shyam') == bool(received):
+            if (data.get('_hard_copy_received_by') in {'Shyam', 'Vijay'}) == bool(received):
                 return False
             if received:
                 date = dt.datetime.now(ZoneInfo('Asia/Kolkata')).date().isoformat()
