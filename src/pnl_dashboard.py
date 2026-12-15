@@ -1,7 +1,8 @@
 """Daily P&L dashboard and drill-downs sharing the report accounting pipeline."""
 import datetime as dt
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import streamlit as st
@@ -228,18 +229,134 @@ def show_details(model, kind, day_label):
             right.markdown(f'<div class="pl-donut" style="background:conic-gradient(#97e993 0% {ratio}%,#d7baff {ratio}% 100%)"><div>{format_inr(model["revenue"])}<br>Total Revenue</div></div><p class="pl-legend">Profit / Loss: {format_inr(model["profit"])} ({model["margin"]:.1f}%)<br>Expenses: {format_inr(model["expense"])}</p>', unsafe_allow_html=True)
 
 
+DASHBOARD_CSS = Path(__file__).with_name('pnl_dashboard.css').read_text(encoding='utf-8')
+
+BRANCHES = ('Andheri', 'Wada', 'Pune', 'Vadodara')
+PATHS.update({
+    'building': '<path d="M2 22h20M7 22V4a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v18M7 12H4v10m13-7h3v7M10 7h.1m3.9 0h.1M10 11h.1m3.9 0h.1M10 15h.1m3.9 0h.1M11 22v-3h2v3"/>',
+    'receipt': '<path d="M14 2H5a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12M14 2v6h6l-6-6m6 6v6M7 8h3m-3 4h9m-9 4h5"/><circle cx="18" cy="18" r="3"/><path d="m20 20 2 2"/>',
+})
+
+
+def activity_and_lr(rows, start, end):
+    branches = {branch: Counter() for branch in BRANCHES}
+    lr_rows = []
+    for row in rows:
+        if row.get('is_archived') or row.get('status') == 'Cancelled':
+            continue
+        branch = canonical_branch(row.get('branch')) or 'Not specified'
+        saved = date_value(row.get('created_at'), local=True) or date_value(row.get('trip_date'))
+        if saved and start <= saved <= end:
+            branches.setdefault(branch, Counter())[row.get('created_by') or 'Not specified'] += 1
+        trip_date = date_value(row.get('trip_date'))
+        if row.get('report_scope') == 'Expense' or not trip_date:
+            continue
+        raw = data(row.get('dtr_data'))
+        lr_rows.append({
+            'branch': branch,
+            'company': row.get('company_name') or raw.get('Compnay Name') or 'Not specified',
+            'date': trip_date,
+            'received': str(raw.get('LR Status') or '').strip().casefold() == 'received',
+            'invoice': row.get('invoice_number') or raw.get('Invoice No.') or '',
+            'route': ' – '.join(str(row.get(key) or '') for key in ('from_location', 'to_location')),
+            'vehicle': row.get('vehicle_number') or '',
+            'freight': row.get('revenue') if row.get('revenue') is not None else raw.get('Revenue'),
+        })
+    return branches, lr_rows
+
+
+def branch_label(branch):
+    return 'Baroda' if branch == 'Vadodara' else branch
+
+
+def lr_summary(rows, heading, limit=None):
+    received = sum(row['received'] for row in rows)
+    total = len(rows)
+    share = received / total * 100 if total else 0
+    fill = f'conic-gradient(#40c828 0 {share}%, #ffdf37 {share}% 100%)' if total else '#e7ecfa'
+    companies = Counter(row['company'] for row in rows if not row['received'])
+    counts = ''.join(f'<li><span>{esc(company)}</span><b>{count}</b></li>'
+                     for company, count in companies.most_common(limit))
+    empty = '<li>No pending LRs</li>' if not counts else ''
+    return (f'<div class="pnl-lr-summary"><div class="pnl-ring" style="background:{fill}">'
+            f'<div><strong>{received} / {total}</strong><span>LRs Received</span></div></div>'
+            f'<div class="pnl-lr-companies"><h3>{esc(heading)}</h3>'
+            f'<ul>{counts}{empty}</ul></div></div>')
+
+
+def operational_title(symbol, title, subtitle):
+    return (f'<div class="pnl-operation-title"><span>{icon(symbol)}</span>'
+            f'<div><h2>{esc(title)}</h2><p>{esc(subtitle)}</p></div></div>')
+
+
+@st.dialog('Branch entries', width='medium')
+def show_branch(branch, users):
+    with st.container(key='pnl_branch_dialog'):
+        st.markdown(operational_title('building', f'{branch_label(branch)} Branch',
+                    'Entry activity by users for the selected period'), unsafe_allow_html=True)
+        st.markdown(f'<div class="pnl-branch-total">{icon("receipt")}<strong>{sum(users.values())}</strong>'
+                    '<span>Total Entries</span></div>', unsafe_allow_html=True)
+        entries = ''.join(
+            f'<li><i aria-hidden="true">{esc(user[:1].upper())}</i><span>{esc(user)}</span>'
+            f'<b>{count} {"Entry" if count == 1 else "Entries"}</b></li>'
+            for user, count in users.most_common()
+        )
+        st.markdown(f'<h3>User-wise Entries</h3><ul class="pnl-users">'
+                    f'{entries or "<li>No entries in this period.</li>"}</ul>', unsafe_allow_html=True)
+
+
+@st.dialog('LR status', width='large')
+def show_lr(rows, start, end):
+    with st.container(key='pnl_lr_dialog'):
+        st.markdown(operational_title('receipt', 'LR Status – Pending Records',
+                    'Trip records where LR is still pending.'), unsafe_allow_html=True)
+        summary = st.empty()
+        with st.form('pnl_lr_filters', border=False):
+            branch_col, company_col, from_col, to_col, status_col, submit = st.columns(6, vertical_alignment='bottom')
+            branch = branch_col.selectbox('Branch', [None, *sorted({row['branch'] for row in rows})],
+                                          format_func=lambda value: branch_label(value) if value else 'All Branches',
+                                          key='pnl_lr_branch')
+            company = company_col.selectbox('Company', [None, *sorted({row['company'] for row in rows})],
+                                            format_func=lambda value: value or 'All Companies', key='pnl_lr_company')
+            first = from_col.date_input('From Date', start, format='DD/MM/YYYY', key='pnl_lr_from')
+            last = to_col.date_input('To Date', end, format='DD/MM/YYYY', key='pnl_lr_to')
+            status = status_col.selectbox('LR Status', ['Pending', 'Received', 'All'], key='pnl_lr_status')
+            submit.form_submit_button('Apply Filter', type='primary', use_container_width=True)
+        if first > last:
+            st.warning('From Date must be on or before To Date.')
+            return
+        filtered = [row for row in rows if first <= row['date'] <= last
+                    and (branch is None or row['branch'] == branch)
+                    and (company is None or row['company'] == company)]
+        summary.markdown(lr_summary(filtered, 'Pending by Company'), unsafe_allow_html=True)
+        matches = sorted((row for row in filtered if status == 'All' or row['received'] == (status == 'Received')),
+                         key=lambda row: row['date'], reverse=True)
+        headers = ['Invoice No.', 'Trip Date', 'From – To', 'Company', 'Vehicle No.', 'Branch', 'Freight (₹)']
+        body = ''.join('<tr>' + ''.join(f'<td>{esc(value)}</td>' for value in (
+            row['invoice'], row['date'].strftime('%d/%m/%Y'), row['route'], row['company'],
+            row['vehicle'], branch_label(row['branch']), format_inr(row['freight']).removeprefix('₹'),
+        )) + '</tr>' for row in matches)
+        if not body:
+            body = '<tr><td colspan="7">No LR records match these filters.</td></tr>'
+        title = 'LR Records' if status == 'All' else f'{status} LR Records'
+        st.markdown(f'<h3>{title} ({len(matches)})</h3><div class="pnl-lr-table"><table><thead><tr>'
+                    + ''.join(f'<th scope="col">{label}</th>' for label in headers)
+                    + f'</tr></thead><tbody>{body}</tbody></table></div>', unsafe_allow_html=True)
+
+
 @st.fragment
 def render_pnl_dashboard(user, rows, groups, pnl_builder, review):
     if user not in DASHBOARD_USERS:
         return
     from urllib.parse import quote
-    symbols = {'revenue':'truck','expense':'layers','profit':'trend','margin':'coins','entries':'truck','direct':'layers','month':'chart'}
+    symbols = {'revenue': 'truck', 'expense': 'layers', 'profit': 'trend', 'branch': 'building'}
     glyphs = ''
     for key, name in symbols.items():
         color = '#4312a8' if key == 'expense' else '#087b12' if key == 'profit' else '#0064ff'
         svg = icon(name).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ').replace('currentColor', color)
-        glyphs += f'.st-key-pl_open_{key} button::before{{background-image:url("data:image/svg+xml,{quote(svg)}")}}'
-    st.markdown(STYLE + '<style>' + glyphs + '</style>', unsafe_allow_html=True)
+        selector = '[class*="st-key-pnl_branch_tile_"]' if key == 'branch' else f'.st-key-pl_open_{key}'
+        glyphs += f'{selector} button::before{{background-image:url("data:image/svg+xml,{quote(svg)}")}}'
+    st.html(STYLE + '<style>' + DASHBOARD_CSS + glyphs + '</style>')
     today = dt.datetime.now(ZoneInfo('Asia/Kolkata')).date()
     with st.container(key='pnl_dashboard'):
         title, dates = st.columns([3,2], vertical_alignment='center')
@@ -251,26 +368,39 @@ def render_pnl_dashboard(user, rows, groups, pnl_builder, review):
             st.warning('Date From must be on or before Date To.')
             return
         daily = period_model(rows,start,end,pnl_builder)
-        month = period_model(rows,end.replace(day=1),end,pnl_builder)
+        branches, lr_rows = activity_and_lr(rows, start, end)
         if daily['profit'] < 0:
             st.markdown('<style>.st-key-plcard_profit button strong{color:#c12646!important}</style>', unsafe_allow_html=True)
         suffix = 'Today' if start == end == today else start.strftime('%d %b %Y') if start == end else f'{start:%d %b %Y} – {end:%d %b %Y}'
-        for col,kind,label,name in zip(st.columns(3),('revenue','expense','profit'),('Revenue','Expenses','Profit / Loss'),('truck','layers','trend')):
+        for col, (kind, label) in zip(st.columns(3), (('revenue', 'Revenue'), ('expense', 'Expenses'), ('profit', 'Profit / Loss'))):
             with col.container(key='plcard_'+kind):
                 card_label = f'{label} ({suffix})'
                 if kind == 'profit':
                     card_label += f' · {daily["margin"]:.1f}%'
                 if st.button(f'{card_label}\n\n**{format_inr(daily[kind])}**',key='pl_open_'+kind,use_container_width=True):
                     show_details(daily,kind,suffix)
-        with st.container(key='pl_metrics'):
-            items = [('margin','Profit Margin',f'{daily["margin"]:.1f}%','coins'),('entries','Total Entries',str(daily['entry_count']),'truck'),
-                     ('direct','Direct Expenses',str(daily['direct_count']),'layers'),('month','P&L (Month to Date)',format_inr(month['profit']),'chart')]
-            for col,(kind,label,value,name) in zip(st.columns(4),items):
-                with col.container(key='plmini_'+kind):
-                    tile_label = label + (' ('+suffix+')' if kind != 'month' else '')
-                    if st.button(f'{tile_label}\n\n**{value}**',key='pl_open_'+kind,use_container_width=True):
-                        show_details(month if kind=='month' else daily,kind,
-                                     f'{end.replace(day=1):%d %b %Y} – {end:%d %b %Y}' if kind=='month' else suffix)
+        branches_col, lr_col = st.columns([0.93, 1.07])
+        with branches_col.container(key='pnl_branches'):
+            st.markdown(f'<div class="pnl-section"><span>{icon("building")}</span><h2>Branch-wise Entry Count</h2></div>',
+                        unsafe_allow_html=True)
+            branch_items = list(branches.items())
+            for offset in range(0, len(branch_items), 2):
+                for col, (branch, users) in zip(st.columns(2), branch_items[offset:offset + 2]):
+                    with col.container(key=f'pnl_branch_tile_{offset}_{branch}'):
+                        if st.button(f'{branch_label(branch)}\n\n**{sum(users.values())}**',
+                                     key=f'pnl_open_branch_{branch}', use_container_width=True):
+                            show_branch(branch, users)
+        with lr_col.container(key='pnl_lr'):
+            st.markdown(f'<div class="pnl-section"><span>{icon("receipt")}</span><h2>LR Status</h2>'
+                        '<div class="pnl-lr-legend"><span>LR Received</span><span>LR Pending</span></div></div>',
+                        unsafe_allow_html=True)
+            summary, action = st.columns([9, 1], vertical_alignment='center')
+            summary.markdown(lr_summary([row for row in lr_rows if start <= row['date'] <= end],
+                                        'Company-wise Pending LR', limit=3), unsafe_allow_html=True)
+            if action.button('→', key='pnl_open_lr', help='View LR status records'):
+                for field in ('branch', 'company', 'from', 'to', 'status'):
+                    st.session_state.pop(f'pnl_lr_{field}', None)
+                show_lr(lr_rows, start, end)
         if user == 'Sid':
             copies = [r for group in groups for r in group['duplicates']]
             oldest = min((date_value(r.get('trip_date')) for r in copies if date_value(r.get('trip_date'))),default=None)
@@ -281,4 +411,4 @@ def render_pnl_dashboard(user, rows, groups, pnl_builder, review):
                 facts.markdown(f'<span class="pl-chip">{len(groups)} Groups</span><span class="pl-chip">{len(copies)} Entries</span><span class="pl-chip">Oldest: {oldest.strftime("%d %b %Y") if oldest else "—"}</span>',unsafe_allow_html=True)
                 if action.button('Review Duplicates →',key='dashboard_review_duplicates',use_container_width=True):
                     review(groups)
-        st.caption('P&L uses entry dates, saved trip costs and the same direct expense allocations as Generate Reports. Month to date ends on Date To. ' + ('Duplicate review covers all active records.' if user == 'Sid' else ''))
+        st.caption('P&L uses entry dates, saved trip costs and the same direct expense allocations as Generate Reports. ' + ('Duplicate review covers all active records.' if user == 'Sid' else ''))

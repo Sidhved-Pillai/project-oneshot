@@ -58,16 +58,22 @@ def test_zero_and_loss_are_finite():
 
 
 def app(user="Vinod"):
+    from tests.test_daily_pnl_dashboard import records
     from src.pnl_dashboard import render_pnl_dashboard
     from src.pnl_report import branch_pnl_summary
-    render_pnl_dashboard(user,[],[],branch_pnl_summary,lambda groups:None)
+    rows = [
+        {**row, 'created_by': 'Shyam', 'company_name': 'Test Company',
+         'dtr_data': {**row['dtr_data'], 'LR Status': 'Received' if index == 0 else 'Pending'}}
+        for index, row in enumerate(records())
+    ]
+    render_pnl_dashboard(user, rows, [], branch_pnl_summary, lambda groups:None)
 
 
 def test_all_widgets_and_popups_render_without_database():
     ui=AppTest.from_function(app).run()
     assert not ui.exception
     assert {widget.label for widget in ui.date_input} == {'Date From', 'Date To'}
-    for key in ['pl_open_revenue','pl_open_expense','pl_open_profit','pl_open_margin','pl_open_entries','pl_open_direct','pl_open_month']:
+    for key in ['pl_open_revenue', 'pl_open_expense', 'pl_open_profit']:
         ui.button(key=key).click().run()
         assert not ui.exception
         assert any('class="pl-dialog-title' in m.value for m in ui.markdown)
@@ -107,4 +113,41 @@ def test_duplicates_section_only_rendered_for_sid():
         ui = AppTest.from_function(app, args=(user,)).run()
         assert not ui.exception
         assert any(b.key == 'dashboard_review_duplicates' for b in ui.button) == (user == 'Sid')
-        assert len([b for b in ui.button if b.key.startswith('pl_open_')]) == 7
+        assert len([b for b in ui.button if b.key.startswith('pl_open_')]) == 3
+
+
+def test_branch_and_lr_dialogs_use_live_records_and_filters():
+    ui = AppTest.from_function(app).run()
+    ui.date_input(key='pnl_dashboard_from').set_value(DAY).run()
+    ui.date_input(key='pnl_dashboard_to').set_value(DAY).run()
+    ui.button(key='pnl_open_branch_Wada').click().run()
+    assert not ui.exception
+    assert any('Wada Branch' in item.value and 'pnl-operation-title' in item.value for item in ui.markdown)
+    assert any('Shyam' in item.value and '1 Entry' in item.value for item in ui.markdown)
+    ui.button(key='pnl_open_lr').click().run()
+    assert not ui.exception
+    assert any('1 / 2' in item.value and 'Test Company' in item.value for item in ui.markdown)
+    assert any('Pending LR Records (1)' in item.value for item in ui.markdown)
+
+
+
+def lr_app():
+    from src.pnl_dashboard import activity_and_lr, show_lr
+    from tests.test_daily_pnl_dashboard import DAY, records
+    rows = [
+        {**row, 'company_name': 'Test Company', 'dtr_data': {'LR Status': 'Received'}}
+        for row in records()
+    ]
+    _, lr_rows = activity_and_lr(rows, DAY, DAY)
+    show_lr(lr_rows, DAY, DAY)
+
+
+def test_lr_filter_form_applies_selected_status_and_branch():
+    ui = AppTest.from_function(lr_app).run()
+    assert not ui.exception
+    assert any('Pending LR Records (0)' in item.value for item in ui.markdown)
+    next(widget for widget in ui.selectbox if widget.label == 'LR Status').select('Received')
+    next(widget for widget in ui.selectbox if widget.label == 'Branch').select('Wada')
+    next(button for button in ui.button if button.label == 'Apply Filter').click().run()
+    assert not ui.exception
+    assert any('Received LR Records (1)' in item.value for item in ui.markdown)
