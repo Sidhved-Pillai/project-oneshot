@@ -20,7 +20,20 @@ def report_heading(kind="DTR", ownership="Both"):
     st.markdown(f'<div class="report-heading"><span>{icon("bars")}</span><div><h2>{escape(title)}</h2><p>{escape(subtitle)}</p></div></div>',unsafe_allow_html=True)
 
 
+REPORT_TABLE_CSS = """
+    .pnl-report-table {overflow:auto;max-height:480px;border:1px solid #dce5ff;border-radius:15px;background:white;scrollbar-color:#2875ff #e6edff;scrollbar-width:auto}
+    .pnl-report-table table {border-collapse:separate;border-spacing:0;min-width:100%;font-size:13px;color:#101740;white-space:nowrap}
+    .pnl-report-table th {position:sticky;top:0;background:#e9edfc;font-size:12px;font-weight:750;z-index:1}
+    .pnl-report-table th,.pnl-report-table td {padding:13px 14px;text-align:left;border-bottom:1px solid #edf0f9;border-right:1px solid #f1f3fb}
+    .pnl-report-table tr:nth-child(even) {background:#f7f9ff}
+    .pnl-report-table td:first-child {font-weight:700}
+    .pnl-report-table tr.pnl-total {background:linear-gradient(100deg,#e4edff,#d4e4ff);color:#001ac7;font-weight:800}
+    .pnl-report-table tr.pnl-total td {border-bottom:0;font-weight:800}
+"""
+
+
 def report_styles(kind):
+    st.html(f'<style>{REPORT_TABLE_CSS}</style>')
     st.markdown('''<style>
     .st-key-report_studio {width:calc(100% + 7vw)!important;max-width:calc(100vw - 40px)!important;margin-left:-3.5vw!important;color:#080f42;gap:14px!important}
     .st-key-report_studio [data-testid="stVerticalBlock"] {gap:12px}
@@ -54,14 +67,6 @@ def report_styles(kind):
     .st-key-report_studio .st-key-report_download button {border-radius:14px!important;background:linear-gradient(110deg,#18c52c,#008b0a)!important;color:white!important;border:1px solid #12a324!important;box-shadow:0 2px 5px #00880020;padding:9px 16px!important;min-height:42px!important}
     .st-key-report_studio .st-key-report_download_rtgs button {background:linear-gradient(110deg,#18c52c,#008b0a)!important;border:1px solid #12a324!important;color:white!important;border-radius:14px!important;padding:9px 18px!important;min-height:42px!important}
     .st-key-report_studio .st-key-report_download button p,.st-key-report_studio .st-key-report_download_rtgs button p {font-size:15px!important;font-weight:700!important;white-space:nowrap}
-    .pnl-report-table {overflow:auto;max-height:480px;border:1px solid #dce5ff;border-radius:15px;background:white;scrollbar-color:#2875ff #e6edff;scrollbar-width:auto}
-    .pnl-report-table table {border-collapse:separate;border-spacing:0;min-width:100%;font-size:13px;color:#101740;white-space:nowrap}
-    .pnl-report-table th {position:sticky;top:0;background:#e9edfc;font-size:12px;font-weight:750;z-index:1}
-    .pnl-report-table th,.pnl-report-table td {padding:13px 14px;text-align:left;border-bottom:1px solid #edf0f9;border-right:1px solid #f1f3fb}
-    .pnl-report-table tr:nth-child(even) {background:#f7f9ff}
-    .pnl-report-table td:first-child {font-weight:700}
-    .pnl-report-table tr.pnl-total {background:linear-gradient(100deg,#e4edff,#d4e4ff);color:#001ac7;font-weight:800}
-    .pnl-report-table tr.pnl-total td {border-bottom:0;font-weight:800}
     .st-key-report_results [data-testid="stDownloadButton"] button {border-radius:18px;background:linear-gradient(110deg,#168eff,#0055ff);color:white;border:1px solid #86b1ff;box-shadow:0 3px 7px #0055ff25}
     .st-key-report_studio .st-key-pnl_ownership_filter [role="group"] {gap:4px!important;flex-wrap:wrap}
     .st-key-report_studio .st-key-report_filters .st-key-pnl_ownership_filter button {border-radius:11px!important;border:1px solid #dce5ff!important;background:#fff!important;color:#101740!important;padding:7px 10px!important;min-height:40px!important}
@@ -114,7 +119,7 @@ def rtgs_search_options(rows):
     return sorted(values,key=str.casefold)
 
 
-def pnl_table_html(frame):
+def pnl_table_html(frame, label="P&L report"):
     """Render the existing P&L columns/values without modifying export data."""
     from html import escape
     from numbers import Number
@@ -125,7 +130,7 @@ def pnl_table_html(frame):
         total=any(str(v).strip().casefold()=='total' for v in values if not isinstance(v,Number))
         cells=''.join(f'<td>{escape(format_inr(v) if isinstance(v,Number) else str(v or ""))}</td>' for v in values)
         rows.append(f'<tr class="{"pnl-total" if total else ""}">{cells}</tr>')
-    return '<div class="pnl-report-table" tabindex="0" role="region" aria-label="P&L report"><table><thead><tr>'+header+'</tr></thead><tbody>'+''.join(rows)+'</tbody></table></div>'
+    return f'<div class="pnl-report-table" tabindex="0" role="region" aria-label="{escape(label, quote=True)}"><table><thead><tr>'+header+'</tr></thead><tbody>'+''.join(rows)+'</tbody></table></div>'
 
 
 def pnl_table(frame):

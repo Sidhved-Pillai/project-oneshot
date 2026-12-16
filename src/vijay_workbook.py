@@ -34,8 +34,11 @@ HEADERS = {header_key(field): field for field in FIELDS}
 HEADERS.update({
     'type': 'Own / Outside', 'capacity': 'Vehicle Capacity', 'vehicleno': 'Vehicle Number',
     'invoiceno': 'Invoice Number', 'lrno': 'LR Number', 'revenue': 'Revenue Freight',
-    'dieselamount': 'Diesel', 'deiselamount': 'Diesel', 'toll': 'Toll Expense',
-    'repairmaintaence': 'Repairs & Maintenance', 'repairsmaintence': 'Repairs & Maintenance', 'repairsmaintenence': 'Repairs & Maintenance',
+    'dieselamount': 'Diesel', 'deiselamount': 'Diesel', 'diesalamount': 'Diesel',
+    'toll': 'Toll Expense', 'revenuefrieght': 'Revenue Freight',
+    'vehicalno': 'Vehicle Number', 'vehicelno': 'Vehicle Number',
+    'unloadingcharges': 'Unloading Expense', 'unloadingexpence': 'Unloading Expense',
+    'repairmaintenance': 'Repairs & Maintenance', 'repairmaintaence': 'Repairs & Maintenance', 'repairsmaintence': 'Repairs & Maintenance', 'repairsmaintenence': 'Repairs & Maintenance',
 })
 # The workbook has different columns for trip repairs and direct-expense repairs.
 HEADERS['repairsmaintenance'] = 'Repairs & Maintenance'
@@ -134,8 +137,11 @@ def read_workbook(filename, content):
 
 
 def amount(value):
+    text = str(value or '').replace('₹', '').replace(',', '').strip()
+    if text in {'', '-', '–', '—'}:
+        return 0.0
     try:
-        parsed = Decimal(str(value or 0).replace('₹', '').replace(',', '').strip())
+        parsed = Decimal(text)
         if not parsed.is_finite() or abs(parsed) >= 10**12:
             raise InvalidOperation
         return float(parsed)
@@ -183,9 +189,9 @@ def prepare_row(row):
     if is_expense and not any(categories.values()):
         raise ValueError('Enter an amount in at least one direct-expense category.')
     if not is_expense:
-        if not all(cells.get(field) for field in ('Branch', 'Company Name', 'Vehicle Number', 'From', 'To')):
+        if not row.get('trip_upload') and not all(cells.get(field) for field in ('Branch', 'Company Name', 'Vehicle Number', 'From', 'To')):
             raise ValueError('Branch, Company Name, Vehicle Number, From and To are required.')
-        if cells['Company Name'] != 'Empty Vehicle' and not cells.get('Invoice Number'):
+        if not row.get('trip_upload') and cells.get('Company Name') != 'Empty Vehicle' and not cells.get('Invoice Number'):
             raise ValueError('Invoice Number is required.')
         if any(categories.values()):
             raise ValueError('Move direct-expense amounts to a Direct Expense row.')

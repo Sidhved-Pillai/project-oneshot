@@ -6,7 +6,7 @@ from openpyxl import Workbook
 from streamlit.testing.v1 import AppTest
 
 from src.request_store import RequestStore
-from src.vijay_workbook import read_workbook
+from src.vijay_workbook import prepare_upload_records, read_workbook
 from tests.test_report_studio import apply, report_source
 
 
@@ -23,7 +23,7 @@ def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
     ])
     workbook.active.append([
         1, dt.date(2026, 11, 10), 'VJ-0001', 'MH04HD4001', 'Andheri', 'Test Customer',
-        'Pune', '10 Ton', 15, 10, 1000, '₹100', 200, 40, 30, 60,
+        'Pune', '10 Ton', 15, 10, 1000, '₹100', 200, '-', 30, 60,
     ])
     content = BytesIO()
     workbook.save(content)
@@ -39,6 +39,9 @@ def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
     app.session_state['is_special_member'] = False
     app.run()
     assert not app.exception
+    assert not app.get('expander') or all('need review' not in item.label for item in app.expander)
+    assert not any(button.label in {'Clear All', 'Retry Autosave'} for button in app.button)
+    assert not app.get('data_editor')
     assert not store.dashboard_snapshot(include_payments=False, include_logs=False)[0]
     next(button for button in app.button if button.label == 'Send to Records').click().run()
     assert not app.exception
@@ -49,7 +52,7 @@ def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
     expense, = [row for row in saved if row['report_scope'] == 'Expense']
     assert trip['created_by'] == expense['created_by'] == 'Vijay'
     assert trip['rtgs_advance'] == 200 and trip['diesel_advance'] == 100
-    assert trip['amount'] == 370 and trip['balance_amount'] == 630
+    assert trip['amount'] == 330 and trip['balance_amount'] == 670
     assert expense['amount'] == 60 and expense['invoice_number'] == 'VJ-0001'
     assert json.loads(expense['dtr_data'])['categories']['Repair and maintenance'] == 60
     assert any(message.value == '2 records saved in Records.' for message in app.success)
@@ -79,3 +82,21 @@ def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
     apply(reports, 'RTGS')
     rtgs = reports.session_state['_rtgs_badge_table']['frame']
     assert rtgs['Invoice No.'].tolist() == ['TEST-INV']
+
+
+def test_vijay_previous_months_allow_blank_trip_fields_and_spreadsheet_dashes():
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(['Date', 'Invoice No', 'Vehicle No', 'From', 'To', 'Customer Name',
+                  'Revenue Frieght', 'Diesal Amount', 'Toll', 'Case'])
+    sheet.append([dt.date(2026, 4, 2), None, None, None, 'Pune', None, 1500, '-', '—', '–'])
+    sheet.append([dt.date(2026, 6, 19), 'INV-2', 'MH04HD4001', 'Andheri', None, None,
+                  '-', 200, None, None])
+    content = BytesIO()
+    workbook.save(content)
+    april, june = [prepare_upload_records(row)[0]
+                   for row in read_workbook('previous-months.xlsx', content.getvalue())]
+    assert [april['date'], june['date']] == [dt.date(2026, 4, 2), dt.date(2026, 6, 19)]
+    assert (april['invoice_number'], april['vehicle_number'], april['from_location']) == ('', '', '')
+    assert (april['revenue'], april['diesel_advance'], april['toll_expense'], april['cases']) == (1500, 0, 0, 0)
+    assert (june['revenue'], june['diesel_advance']) == (0, 200)

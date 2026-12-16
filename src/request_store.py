@@ -311,12 +311,13 @@ class RequestStore(SettlementStore):
             conn.exec_driver_sql("BEGIN IMMEDIATE")
 
     def _entry_duplicate_groups(self, conn, payloads, user):
+        from .access_control import PRIVATE_RECORD_USERS
         from .entry_duplicates import matching_entry_groups
 
         if all(row.get('report_scope') == 'Expense' or row.get('company_name') == 'Empty Vehicle'
                for row in payloads):
             return {}
-        rows = conn.execute(select(
+        query = select(
             requests.c.request_number, requests.c.report_scope, requests.c.status,
             requests.c.trip_date, requests.c.vehicle_number, requests.c.from_location,
             requests.c.to_location, requests.c.branch, requests.c.company_name,
@@ -325,7 +326,10 @@ class RequestStore(SettlementStore):
         ).where(
             requests.c.is_archived.is_(False), requests.c.status != 'Cancelled',
             requests.c.report_scope != 'Expense',
-        )).mappings()
+        )
+        if user in PRIVATE_RECORD_USERS:
+            query = query.where(func.trim(requests.c.created_by) == user)
+        rows = conn.execute(query).mappings()
         return matching_entry_groups(payloads, map(dict, rows), user)
 
     def _check_entry_review(self, conn, payloads, user, approved):
@@ -400,8 +404,8 @@ class RequestStore(SettlementStore):
             by_columns.setdefault(tuple(sorted(clean)), []).append(clean)
 
         for group in by_columns.values():
-            for offset in range(0, len(group), 100):
-                batch = group[offset:offset + 100]
+            for offset in range(0, len(group), 400):
+                batch = group[offset:offset + 400]
                 inserted = conn.execute(insert(requests).returning(requests.c.id, requests.c.trip_date), batch)
                 numbers = {row.id: f"REQ-{row.trip_date:%Y%m}-{row.id:06d}" for row in inserted}
                 saved = conn.execute(update(requests).where(requests.c.id.in_(numbers))

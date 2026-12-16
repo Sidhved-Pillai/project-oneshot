@@ -117,7 +117,7 @@ st.markdown(
 )
 hide_manage_app()
 route_to_install_page()
-STORE_INTERFACE_VERSION = 50
+STORE_INTERFACE_VERSION = 51
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
 NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]
@@ -999,7 +999,7 @@ def trip_payload(v, files, invoice_filename=None):
     if v.get('company_name') == 'Empty Vehicle' and not all(clean_text(v.get(field)) for field in
             ('vehicle_number', 'from_location', 'to_location')):
         raise ValueError('Truck No., From, and To are required for an Empty Vehicle trip.')
-    if v.get('company_name') != 'Empty Vehicle' and not clean_text(v.get('invoice_number')):
+    if not v.get("trip_upload") and v.get('company_name') != 'Empty Vehicle' and not clean_text(v.get('invoice_number')):
         raise ValueError('Invoice number is required before saving a trip.')
     if v.get('date') is None or v['date'] < OPERATIONS_START:
         raise ValueError('Choose a date in 2026 or later.')
