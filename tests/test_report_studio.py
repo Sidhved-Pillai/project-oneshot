@@ -177,11 +177,28 @@ def test_combined_pnl_includes_monthly_actuals_and_live_dates(tmp_path):
     assert "3,700.00" in table
 
 
-def test_november_andheri_totals_are_used_on_screen_and_in_excel(tmp_path):
+def test_november_andheri_uses_live_entries_on_screen_and_in_excel(tmp_path):
     from io import BytesIO
     from openpyxl import load_workbook
 
-    source = report_source(tmp_path / "november.db").replace(
+    from src.request_store import RequestStore
+
+    path = tmp_path / "november.db"
+    store = RequestStore(f"sqlite:///{path}")
+    trip_data = {"created_by": "Vijay", "branch": "Andheri", "trip_date": dt.date(2026, 11, 10),
+                 "vehicle_number": "MH04HD4001", "ownership_type": "Own"}
+    store.create({**trip_data, "report_scope": "DTR", "revenue": 3879206, "diesel_advance": 1000})
+    store.create({**trip_data, "report_scope": "Expense", "amount": 500,
+                  "dtr_data": {"categories": {"Repair and maintenance": 500}}})
+    from src.historical_pnl import HISTORICAL_COLUMNS
+
+    historical = [
+        {"Branch": "Andheri", "Total Revenue": 4_000_000, "Expense": 3_713_668, "Profit": 286_332},
+        {"Branch": "Pune", "Total Revenue": 3000, "Expense": 1000, "Profit": 2000},
+    ]
+    configured = json.dumps({"2026-11": [[row.get(column, 0) for column in HISTORICAL_COLUMNS]
+                                        for row in historical]})
+    source = report_source(path).replace('secret=lambda name:None', f'secret=lambda name:{configured!r}').replace(
         "\nrender_generate_reports()\n",
         """
 original_pnl_export = cached_pnl_excel
@@ -200,18 +217,18 @@ render_generate_reports()""",
     apply(app, "P&L")
 
     table = next(item.value for item in app.markdown if "<th>Profit</th>" in item.value)
-    for value in ("Andheri", "40,00,000.00", "37,13,668.00", "2,86,332.00"):
+    for value in ("Andheri", "38,79,206.00", "38,77,706.00"):
         assert value in table
     sheet = load_workbook(BytesIO(app.session_state["pnl_workbook"]))["P&L"]
     header, *data = sheet.iter_rows(min_row=3, values_only=True)
     rows = {row[0]: dict(zip(header, row)) for row in data}
     andheri = rows["Andheri"]
-    assert {key: value for key, value in andheri.items() if value is not None} == {
-        "Branch": "Andheri", "Total Revenue": 4_000_000, "Expense": 3_713_668, "Profit": 286_332,
-    }
-    assert rows["Total"]["Total Revenue"] == 4_003_000
+    assert andheri["Total Revenue"] == 3_879_206
+    assert andheri["Expense"] == 1500
+    assert andheri["Profit"] == 3_877_706
+    assert rows["Total"]["Total Revenue"] == 3_882_206
     assert rows["Total"]["Profit"] == rows["Total"]["Total Revenue"] - rows["Total"]["Expense"]
 
     app.date_input(key="report_to_v2").set_value(dt.date(2026, 11, 29))
     apply(app, "P&L")
-    assert not any("40,00,000.00" in item.value for item in app.markdown)
+    assert any("38,79,206.00" in item.value for item in app.markdown)

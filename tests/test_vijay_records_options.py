@@ -13,7 +13,6 @@ def test_vijay_bulk_import_and_pending_matching_are_removed():
     source = ast.unparse(tree)
     assert 'vijay_pending_invoice_uploads' not in source
     assert 'confirm_vijay_records_import' not in source
-    assert "current_user in {'Manish', 'Vijay'}" in source
     assert "'Download Excel'" in source
 
 

@@ -57,7 +57,7 @@ def render_workbook(store, owner, make_payload):
     with st.container(key='vijay_workbook'):
         if draft is None:
             if count := st.session_state.pop('vijay_workbook_saved_count', None):
-                st.success(f'{count:,} records saved in Records.')
+                st.toast(f'{count:,} records saved in Records.', icon='✅', duration=5)
             _heading('Upload Your <em>Bisleri</em> Invoice Sheet')
             st.markdown(
                 '<div class="vw-art" aria-hidden="true"><div><b>X</b><span></span></div></div>'

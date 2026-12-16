@@ -55,7 +55,9 @@ def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
     assert trip['amount'] == 330 and trip['balance_amount'] == 670
     assert expense['amount'] == 60 and expense['invoice_number'] == 'VJ-0001'
     assert json.loads(expense['dtr_data'])['categories']['Repair and maintenance'] == 60
-    assert any(message.value == '2 records saved in Records.' for message in app.success)
+    notice = next(message for message in app.get('toast') if message.value == '2 records saved in Records.')
+    assert notice.proto.duration == 5
+    app.run()
     assert not any(button.label == 'Send to Records' for button in app.button)
     assert store.load_workbook_draft('Vijay') == (None, None)
     new_entry = next(tab for tab in app.tabs if tab.label == 'New Entry')
@@ -65,6 +67,8 @@ def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
     for widget in records.date_input:
         widget.set_value(dt.date(2026, 11, 10))
     next(button for button in records.button if button.label == 'Apply Filters').click().run()
+    records = next(tab for tab in app.tabs if tab.label == 'Records')
+    assert not any(button.proto.label == 'Download Excel' for button in records.get('download_button'))
     receipt = app.checkbox(key=f"receipt_draft_{trip['request_number']}")
     receipt.check().run()
     assert not app.exception

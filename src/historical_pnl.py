@@ -17,14 +17,6 @@ HISTORICAL_COLUMNS = (
 )
 
 NOVEMBER_2026 = (dt.date(2026, 11, 1), dt.date(2026, 11, 30))
-NOVEMBER_ANDHERI_TOTALS = {
-    "Branch": "Andheri", "Total Revenue": 4_000_000, "Expense": 3_713_668,
-}
-
-
-def includes_november_andheri_totals(start, end):
-    return start <= NOVEMBER_2026[0] and NOVEMBER_2026[1] <= end
-
 
 def historical_months(configured, start, end):
     """Use monthly totals only when their entire month falls inside the selection."""
@@ -39,7 +31,7 @@ def historical_months(configured, start, end):
     return months
 
 
-def combined_branch_pnl(months, start, end, trips, expenses, live_summary, *, provisional_andheri=False):
+def combined_branch_pnl(months, start, end, trips, expenses, live_summary):
     """Combine supplied months with entry-based results for the remaining dates."""
     rows = []
     cursor = start
@@ -51,18 +43,13 @@ def combined_branch_pnl(months, start, end, trips, expenses, live_summary, *, pr
         allocated = allocate_expenses_for_period(expenses, first, last)
         return [row for row in live_summary(selected, allocated) if row["Branch"] != "Total"]
 
-    periods = months.keys() | {NOVEMBER_2026} if provisional_andheri else months.keys()
-    for first, last in sorted(periods):
+    for (first, last), monthly_rows in sorted(months.items()):
         rows.extend(live_rows(cursor, first - dt.timedelta(days=1)))
-        monthly_rows = months.get((first, last))
-        if monthly_rows is None:
-            monthly_rows = live_rows(first, last)
-        if provisional_andheri and (first, last) == NOVEMBER_2026:
-            andheri = NOVEMBER_ANDHERI_TOTALS
-            monthly_rows = [
-                row for row in monthly_rows if row["Branch"] != andheri["Branch"]
-            ] + [{**andheri, "Profit": andheri["Total Revenue"] - andheri["Expense"]}]
-        rows.extend(monthly_rows)
+        if (first, last) == NOVEMBER_2026:
+            rows.extend(row for row in monthly_rows if row["Branch"] != "Andheri")
+            rows.extend(row for row in live_rows(first, last) if row["Branch"] == "Andheri")
+        else:
+            rows.extend(monthly_rows)
         cursor = last + dt.timedelta(days=1)
     rows.extend(live_rows(cursor, end))
 
