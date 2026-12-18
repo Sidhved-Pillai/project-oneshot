@@ -44,6 +44,17 @@ def test_vijay_compact_layout_preserves_own_vehicle_fields_and_totals():
     assert any('₹1,944.00' in m.value for m in app.markdown)
 
 
+def test_ajit_trip_branch_choices_clear_stale_drafts():
+    app = trip_app('Ajit', initial_state={'test_branch': 'Andheri'})
+    assert not app.exception
+    branch = app.selectbox(key='test_branch')
+    assert branch.options == ['', 'Wada', 'Pune']
+    assert branch.value == ''
+    branch.select('Pune').run()
+    assert not app.exception
+    assert app.session_state['test_returned_values']['branch'] == 'Pune'
+
+
 def test_ajit_compact_layout_keeps_outside_and_own_payment_rules():
     app = trip_app('Ajit')
     assert not app.exception

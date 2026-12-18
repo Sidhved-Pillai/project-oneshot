@@ -4,6 +4,11 @@ import streamlit as st
 
 def render_ajit_navigation_styles():
     st.markdown('''<style>
+    body:has(.st-key-sid_entry_preview [role="combobox"][aria-expanded="true"]) [role="option"]:hover {
+      background-color: #dbe8ff !important;
+      color: #081238 !important;
+      border-radius: 5px;
+    }
     @media(min-width:751px){
       .stTabs [data-baseweb="tab-list"]{overflow-x:auto!important;overflow-y:hidden!important;scrollbar-width:thin;max-width:calc(100vw - 505px - 3.7vw)!important}
     }

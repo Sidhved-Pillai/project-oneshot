@@ -1258,7 +1258,7 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
         st.markdown(section_heading("Basic Information", "calendar") if sid_preview else "#### 1. Basic information", unsafe_allow_html=sid_preview)
         c1, c2 = st.columns(2)
         branch_key = f"{prefix}_branch"
-        available_branches = allowed_branches or BRANCHES
+        available_branches = ("Wada", "Pune") if current_user == "Ajit" else (allowed_branches or BRANCHES)
         if current_user == "Vijay" and "Andheri" in available_branches:
             st.session_state[branch_key] = "Andheri"
         branch_lookup = {branch.casefold(): branch for branch in available_branches}
