@@ -1,16 +1,18 @@
 """Exercise the real login form without starting database/report services."""
 
 import ast
+import tempfile
 from pathlib import Path
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
 
-def login_app():
+def login_app(url=None):
+    url = url or f"sqlite:///{tempfile.mkdtemp()}/members.db"
     tree = ast.parse(Path("app.py").read_text())
     constants = {"SPECIAL_CODE_SALT", "SPECIAL_CODE_HASH", "MEMBER_CODE_HASHES", "SPECIAL_MEMBERS"}
-    functions = {"clean_text", "verify_special_access_code", "identify_member", "require_authentication", "logout"}
+    functions = {"clean_text", "verify_special_access_code", "identify_member", "require_authentication", "set_authenticated_member", "logout"}
     selected = [node for node in tree.body if
         (isinstance(node, ast.FunctionDef) and node.name in functions) or
         (isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in constants for t in node.targets))]
@@ -18,14 +20,15 @@ def login_app():
 import streamlit as st
 import pandas as pd
 import hashlib, hmac
-from src.member_sessions_v2 import signing_key, issue_member_session, restore_member_session, member_session_active
-from src.member_session_ui import TOKEN_KEY, end_member_session, install_member_session_guard
+from sqlalchemy.exc import SQLAlchemyError
+from src.member_sessions_v2 import signing_key, restore_member_session
+from src.member_session_store import get_member_session_store
+from src.member_session_ui_v2 import TOKEN_KEY, end_member_session, install_member_session_guard, session_database_unavailable
 secret = lambda name: None
-""" + "\n".join(ast.unparse(node) for node in selected) + """
+database_url = lambda: """ + repr(url) + "\n" + "\n".join(ast.unparse(node) for node in selected) + """
 # Synthetic member code exercises the existing five-digit login path.
 MEMBER_CODE_HASHES['Nitish'] = hashlib.pbkdf2_hmac('sha256', b'54321', SPECIAL_CODE_SALT, 600_000).hex()
 require_authentication()
-install_member_session_guard()
 st.success('Authenticated: ' + st.session_state['authenticated_user'])
 st.button('Logout', on_click=logout)
 def record_action():
@@ -36,15 +39,19 @@ st.button('Record action', on_click=record_action)
 
 
 @pytest.mark.parametrize("code,member", [("1011", "Shyam"), ("54321", "Nitish")])
-def test_login_form_accepts_authorized_four_and_five_digit_codes(code, member):
-    app = login_app()
+def test_login_form_accepts_authorized_four_and_five_digit_codes(code, member, tmp_path):
+    from src.member_session_store import get_member_session_store
+
+    url = f"sqlite:///{tmp_path / 'members.db'}"
+    app = login_app(url)
     app.text_input[0].set_value(code)
     app.button[0].click().run()
     assert not app.exception
     assert app.session_state["authenticated_user"] == member
     assert app.success[0].value == "Authenticated: " + member
     token = app.query_params['member_session']
-    refreshed = login_app()
+    get_member_session_store.clear()
+    refreshed = login_app(url)
     refreshed.query_params['member_session'] = token
     refreshed.run()
     assert not refreshed.exception
@@ -76,12 +83,13 @@ def test_logout_clears_authentication_drafts_and_reconnect_tokens():
     assert app.text_input[0].label == 'Enter the member access code to continue'
 
 
-def test_expired_session_is_rejected_before_app_callbacks(monkeypatch):
-    from src import member_sessions
+def test_expired_session_is_rejected_before_app_callbacks(monkeypatch, tmp_path):
+    from src import member_session_store, member_sessions
 
     clock = [10000]
-    monkeypatch.setattr(member_sessions, '_now', lambda now: clock[0] if now is None else now)
-    app = login_app()
+    monkeypatch.setattr(member_session_store, 'time', type('Clock', (), {'time': staticmethod(lambda: clock[0])}))
+    url = f"sqlite:///{tmp_path / 'members.db'}"
+    app = login_app(url)
     app.text_input[0].set_value('1011')
     app.button[0].click().run()
     token = app.query_params['member_session']
@@ -95,7 +103,7 @@ def test_expired_session_is_rejected_before_app_callbacks(monkeypatch):
     assert 'member_session' not in app.query_params
     assert 'session expired' in app.info[0].value
 
-    reopened = login_app()
+    reopened = login_app(url)
     reopened.query_params['member_session'] = token
     reopened.run()
     assert not reopened.exception
@@ -148,3 +156,21 @@ def test_live_sessions_survive_module_reload_but_logout_still_revokes():
     assert member_sessions.restore_member_session(token, key, codes) == "Nitish"
     member_sessions.revoke_member_session(token)
     assert member_sessions.restore_member_session(token, key, codes) is None
+
+
+
+def test_persisted_logout_and_code_changes_apply_across_database_connections(tmp_path):
+    from sqlalchemy import create_engine
+    from src.member_session_store import MemberSessionStore
+
+    url = f"sqlite:///{tmp_path / 'members.db'}"
+    first = MemberSessionStore(create_engine(url))
+    second = MemberSessionStore(create_engine(url))
+    codes = {'Ajit': 'original-code-hash'}
+    token = first.issue('Ajit', codes)
+    other_token = first.issue('Ajit', codes)
+    assert second.restore(token, codes) == 'Ajit'
+    assert second.restore(token, {'Ajit': 'changed-code-hash'}) is None
+    second.revoke(token)
+    assert first.restore(token, codes) is None
+    assert first.restore(other_token, codes) == 'Ajit'

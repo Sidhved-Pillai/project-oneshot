@@ -13,9 +13,15 @@ def test_top_level_tab_survives_streamlit_url_updates_and_remounts():
     script = tab_persistence_script('Sid').removeprefix('<script>').removesuffix('</script>')
     harness = '''
 const assert = require('node:assert/strict');
-let list, selected, observe, frameId=0;
+let list, selected, observe, dirty, refreshes=0, frameId=0;
 const frames = new Map(), storage = new Map(), listeners = {};
-const doc = {body:{}, querySelector:()=>list,
+const refresh = {click(){refreshes++}};
+const doc = {body:{}, querySelector(selector){
+    if (selector.includes('tab-list')) return list;
+    if (selector === '[data-oneshot-expense-snapshot-dirty]') return dirty;
+    if (selector === '.st-key-refresh_expense_snapshot button') return refresh;
+    return null;
+  },
   addEventListener(name, handler){listeners[name]=handler}};
 const host = {document:doc,AbortController,URL,
   location:{href:'https://example.com/?member_session=token'},
@@ -34,7 +40,7 @@ function frame(){
   for(const [id, callback] of Array.from(frames)){frames.delete(id);callback()}
 }
 function mount(){
-  const tabs = ['Dashboard','Records','Ledger','Generate Reports'].map(name=>({
+  const tabs = ['Dashboard','Records','Ledger','Generate Reports','Direct Expenses'].map(name=>({
     textContent:name,
     getAttribute:()=>String(selected===name),
     getClientRects:()=>[{}],
@@ -78,6 +84,19 @@ observe();
 frame();
 assert.equal(selected,'Generate Reports');
 assert.equal(storage.get('oneshot_tab:Sid'),'Generate Reports');
+list.querySelectorAll()[4].click();
+frame();
+dirty = {dataset:{}};
+observe();
+frame();
+assert.equal(refreshes,0);
+list.querySelectorAll()[3].click();
+frame();
+assert.equal(refreshes,1);
+observe();
+frame();
+assert.equal(refreshes,1);
+
 '''
     reload_checks = '''
 frame();

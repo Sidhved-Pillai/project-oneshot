@@ -18,6 +18,7 @@ from numbers import Number
 
 import pandas as pd
 import streamlit as st
+from streamlit.runtime.scriptrunner import get_script_run_ctx
 import streamlit.components.v1 as components
 from dotenv import load_dotenv
 from sqlalchemy.exc import SQLAlchemyError
@@ -91,8 +92,9 @@ from src.report_scroll import latest_rows_scroll_script
 from src.dtr_review import render_dtr_review
 from src.dtr_dates import parse_dtr_date, dtr_editor_key
 from src.ashok_dates import parse_month_date
-from src.member_sessions_v2 import signing_key, issue_member_session, restore_member_session, member_session_active
-from src.member_session_ui import TOKEN_KEY, end_member_session, install_member_session_guard
+from src.member_sessions_v2 import signing_key, restore_member_session
+from src.member_session_store import get_member_session_store
+from src.member_session_ui_v2 import TOKEN_KEY, end_member_session, install_member_session_guard, session_database_unavailable
 from src.branch_names import canonical_branch as normalized_branch_name
 from src.batched_records_v11 import render_filters, filter_identifiers
 from src.operational_dates_v2 import OPERATIONS_START
@@ -103,7 +105,7 @@ from src.vijay_workbook_ui import render_workbook
 from src.vijay_finance import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers
 from src.records_filter_url import encode_filters
 from src.records_refresh import replace_saved_record
-from src.tab_persistence_v2 import tab_persistence_script
+from src.tab_persistence_v3 import tab_persistence_script
 from src.record_form_v6 import record_form
 from src.dialog_browser_v4 import explicit_close_script, saved_record_script, close_edited_record_script
 
@@ -567,41 +569,53 @@ def logout():
     st.session_state["_logout_requested"] = True
 
 
-def require_authentication():
-    if st.session_state.pop("_logout_requested", False):
-        end_member_session()
-    session_codes = {**MEMBER_CODE_HASHES, "Sid": SPECIAL_CODE_HASH.hex()}
-    key = signing_key(clean_text(secret("SESSION_SIGNING_KEY")))
-    if st.session_state.get("authenticated"):
-        token = st.session_state.get(TOKEN_KEY)
-        if token and member_session_active(token):
-            return
-        if token or st.query_params.get('member_session') or st.query_params.get('ashok_session'):
-            end_member_session(expired=True)
-        else:
-            # An already-authenticated server session may predate reconnect tokens.
-            token = issue_member_session(st.session_state["authenticated_user"], key, session_codes)
-            st.session_state[TOKEN_KEY] = token
-            st.query_params["member_session"] = token
-            return
+def set_authenticated_member(member, token):
+    st.session_state["authenticated"] = True
+    st.session_state["authenticated_user"] = member
+    st.session_state["is_special_member"] = member in SPECIAL_MEMBERS
+    st.session_state[TOKEN_KEY] = token
+    if st.query_params.get("member_session") != token:
+        st.query_params["member_session"] = token
 
-    token = st.query_params.get("member_session", "")
-    member = restore_member_session(token, key, session_codes)
-    if member:
-        st.session_state["authenticated"] = True
-        st.session_state["authenticated_user"] = member
-        st.session_state["is_special_member"] = member in SPECIAL_MEMBERS
-        st.session_state[TOKEN_KEY] = token
-        return
+
+def require_authentication():
+    session_codes = {**MEMBER_CODE_HASHES, "Sid": SPECIAL_CODE_HASH.hex()}
+    try:
+        registry = get_member_session_store(secret("DATABASE_URL") or database_url())
+        if st.session_state.get("_logout_requested"):
+            end_member_session(registry=registry)
+        token = st.session_state.get(TOKEN_KEY) or st.query_params.get("member_session", "")
+        member = registry.restore(token, session_codes)
+        if token and not token.startswith("v2."):
+            # Upgrade reconnect credentials still valid on a warm deployment.
+            key = signing_key(clean_text(secret("SESSION_SIGNING_KEY")))
+            member = restore_member_session(token, key, session_codes)
+            if member:
+                token = registry.issue(member, session_codes)
+        if not token and not st.query_params.get("ashok_session") and st.session_state.get("authenticated"):
+            # Preserve an already authenticated Streamlit session from before reconnect credentials.
+            member = st.session_state.get("authenticated_user")
+            if member in session_codes:
+                token = registry.issue(member, session_codes)
+        if member and token:
+            set_authenticated_member(member, token)
+            install_member_session_guard(registry, session_codes)
+            return
+        if st.session_state.get("authenticated"):
+            end_member_session(expired=True)
+    except SQLAlchemyError as exc:
+        session_database_unavailable(exc)
     if token or st.query_params.get('ashok_session'):
         # An old reconnect URL can arrive in the same rerun as a valid form
         # submission. Remove its credentials without clearing the login widgets.
         st.query_params.pop('member_session', None)
         st.query_params.pop('ashok_session', None)
         st.session_state['_session_expired'] = True
-    if st.session_state.get('_session_expired'):
-        st.info('Your session expired. Sign in again to continue.')
-    st.markdown("""
+    login_panel = st.empty()
+    with login_panel.container():
+        if st.session_state.get('_session_expired'):
+            st.info('Your session expired. Sign in again to continue.')
+        st.markdown("""
     <style>
     [data-testid="stAppViewContainer"]{background:radial-gradient(circle at 50% 18%,rgba(41,151,255,.16),transparent 28rem),#f5f5f7}
     [data-testid="stHeader"]{background:transparent}.block-container{max-width:520px;padding-top:15vh}
@@ -611,24 +625,24 @@ def require_authentication():
     [data-testid="stFormSubmitButton"] button{width:100%;min-height:44px;border:0;border-radius:999px;color:#fff;background:#0071e3;font-weight:700}
     </style>
     <div class="login-heading"><h1>Oneshot</h1></div>
-    """, unsafe_allow_html=True)
-    with st.form("special_member_login"):
-        access_code = st.text_input("Enter the member access code to continue", type="password", max_chars=6, key="special_access_code")
-        submitted = st.form_submit_button("Continue", use_container_width=True)
+        """, unsafe_allow_html=True)
+        with st.form("special_member_login"):
+            access_code = st.text_input("Enter the member access code to continue", type="password", max_chars=6, key="special_access_code")
+            submitted = st.form_submit_button("Continue", use_container_width=True)
     if submitted:
         member = identify_member(access_code) if len(access_code) in {4, 5, 6} and access_code.isdigit() else None
         if member:
-            st.session_state["authenticated"] = True
-            st.session_state["authenticated_user"] = member
-            st.session_state["is_special_member"] = member in SPECIAL_MEMBERS
+            try:
+                token = registry.issue(member, session_codes)
+            except SQLAlchemyError as exc:
+                session_database_unavailable(exc)
+            set_authenticated_member(member, token)
             st.session_state["welcome_pending"] = True
             st.session_state.pop("special_access_code", None)
-            st.query_params.pop("ashok_session", None)
-            token = issue_member_session(member, key, session_codes)
-            st.session_state[TOKEN_KEY] = token
             st.session_state.pop('_session_expired', None)
-            st.query_params["member_session"] = token
-            st.rerun()
+            install_member_session_guard(registry, session_codes)
+            login_panel.empty()
+            return
         st.error("Incorrect access code. Please try again.")
     st.stop()
 
@@ -1665,7 +1679,6 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
 
 
 require_authentication()
-install_member_session_guard()
 # Sid has no entry forms to recover. A browser-component handshake must not
 # block his dashboard/reports (including after a reconnect or browser update).
 if st.session_state['authenticated_user'] != 'Sid':
@@ -1734,9 +1747,7 @@ allowed_entry_branches = [record_branch_scope] if record_branch_scope else BRANC
 if st.session_state.pop("reset_trip_form", False):
     clear_entry_state(st.session_state)
 saved_entry_notice = st.session_state.pop("saved_entry_notice", None)
-if st.session_state.pop("reset_expense_form", False):
-    clear_expense_state(st.session_state)
-saved_expense_notice = st.session_state.pop("saved_expense_notice", None)
+st.session_state.pop("_expense_snapshot_dirty", None)
 
 
 def audit_action(action, request_number="", details=""):
@@ -2185,6 +2196,9 @@ elif current_user in PENDING_PAYMENT_USERS:
 else:
     tab_names = ["New Entry", "Direct Expenses", "Records", "Generate Reports", "Logs"]
     new_tab, expense_tab, records_tab, reports_tab, logs_tab = st.tabs(tab_names, default=remembered_tab(tab_names))
+if can_use_direct_expenses:
+    st.html('<style>.st-key-refresh_expense_snapshot{display:none!important}</style>')
+    st.button('Refresh saved expenses', key='refresh_expense_snapshot')
 components.html(tab_persistence_script(current_user), height=0, scrolling=False)
 
 def finish_trip_save(payload, generation, approved=None):
@@ -2396,8 +2410,12 @@ def render_direct_expenses():
         st.warning("Direct Expenses is not available for your account.")
     page_intro("Expense capture", "Direct expense", "Turn bills and receipts into clean, categorised expense records.", "₹")
     workflow_steps(["Add receipt", "Categorise", "Save and add another"], 0)
-    if saved_expense_notice:
+    if st.session_state.pop("reset_expense_form", False):
+        clear_expense_state(st.session_state)
+    if saved_expense_notice := st.session_state.pop("saved_expense_notice", None):
         st.success(saved_expense_notice, icon="✅")
+    if st.session_state.get("_expense_snapshot_dirty"):
+        st.html('<span data-oneshot-expense-snapshot-dirty hidden></span>')
     expense_generation = st.session_state.setdefault("direct_expense_generation", 0)
     expense_prefix = expense_state_prefix(expense_generation)
     seed_expense_date(st.session_state, current_user, expense_prefix)
@@ -2524,17 +2542,21 @@ def render_direct_expenses():
             if expense_generation != st.session_state.get('direct_expense_generation', 0):
                 st.warning('This expense form was already saved. Open the next entry before saving again.')
                 return
-            saved = store.create({
-                **expense_payload(v, expense_files), "created_by": current_user,
-            })
-            audit_action("Created direct expense", saved, request_label(saved, v["date"]))
+            try:
+                saved = store.create({
+                    **expense_payload(v, expense_files), "created_by": current_user,
+                })
+            except SQLAlchemyError:
+                st.error("The expense save could not be confirmed. Check Records before retrying.")
+                return
+            # The store commits the record and its audit revision together.
             remember_expense_date(st.session_state, current_user, v['date'])
-            if save_another_expense:
-                st.session_state["saved_expense_notice"] = f"Saved {request_label(saved, v['date'])}. Ready for another expense."
-                st.session_state["reset_expense_form"] = True
-                st.session_state["direct_expense_generation"] = expense_generation + 1
-                st.rerun()
-            st.success(f"Saved {request_label(saved, v['date'])}.")
+            st.session_state["saved_expense_notice"] = f"Saved {request_label(saved, v['date'])}. Ready for another expense."
+            st.session_state["reset_expense_form"] = True
+            st.session_state["direct_expense_generation"] = expense_generation + 1
+            st.session_state["_expense_snapshot_dirty"] = True
+            ctx = get_script_run_ctx()
+            st.rerun(scope="fragment" if ctx and ctx.fragment_ids_this_run else "app")
 
 if expense_tab is not None:
     with expense_tab:

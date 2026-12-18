@@ -55,6 +55,14 @@ def tab_persistence_script(user=''):
       }
     }
     syncUrl();
+    if (remembered !== 'Direct Expenses' && wanted.getAttribute('aria-selected') === 'true') {
+      const dirty = doc.querySelector('[data-oneshot-expense-snapshot-dirty]');
+      const refresh = doc.querySelector('.st-key-refresh_expense_snapshot button');
+      if (dirty && refresh && !dirty.dataset.refreshRequested) {
+        dirty.dataset.refreshRequested = 'true';
+        refresh.click();
+      }
+    }
   }
 
   function scheduleRestore() {
