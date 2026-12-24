@@ -1685,7 +1685,9 @@ if st.session_state['authenticated_user'] != 'Sid':
     entry_draft_bridge(st.session_state['authenticated_user'])
 render_mobile_resume_styles()
 if st.session_state.pop("welcome_pending", False):
-    st.toast(f"Welcome {st.session_state['authenticated_user']}!", icon="👋")
+    member = st.session_state["authenticated_user"]
+    display_name = "Sid Pillai" if member == "Sid" else member
+    st.toast(f"Welcome {display_name}!", icon="👋")
 
 current_user = st.session_state.get("authenticated_user", "Unknown member")
 try:
