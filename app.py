@@ -6,7 +6,6 @@ from src.ajit_payment_design import render_ajit_payment_styles
 from src.ajit_navigation import render_ajit_navigation_styles
 from src.mobile_resume import render_mobile_resume_styles
 from src.entry_drafts import entry_draft_bridge
-from src.cloud_chrome import hide_manage_app
 from src.web_install import route_to_install_page
 import base64
 import hashlib
@@ -117,7 +116,6 @@ st.markdown(
     '[data-testid="stDecoration"], #MainMenu {display:none !important;}</style>',
     unsafe_allow_html=True,
 )
-hide_manage_app()
 route_to_install_page()
 STORE_INTERFACE_VERSION = 51
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
