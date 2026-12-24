@@ -111,12 +111,16 @@ from src.dialog_browser_v4 import explicit_close_script, saved_record_script, cl
 load_dotenv(ROOT / ".env")
 APP_LOGO = ROOT / 'assets' / 'logo-icon.png'
 st.set_page_config(page_title="Oneshot", page_icon=str(APP_LOGO), layout="wide")
-st.markdown(
-    '<style>[data-testid="stToolbar"], [data-testid="stAppToolbar"], '
-    '[data-testid="stDecoration"], #MainMenu {display:none !important;}</style>',
-    unsafe_allow_html=True,
-)
-route_to_install_page()
+# Open the full Community Cloud page when Sid follows the management link.
+# The installed launcher loads the embedded workspace without Cloud controls.
+manage_app_view = st.query_params.get("oneshot_manage") == "1"
+if not manage_app_view:
+    st.markdown(
+        '<style>[data-testid="stToolbar"], [data-testid="stAppToolbar"], '
+        '[data-testid="stDecoration"], #MainMenu {display:none !important;}</style>',
+        unsafe_allow_html=True,
+    )
+    route_to_install_page()
 STORE_INTERFACE_VERSION = 51
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
@@ -1686,6 +1690,30 @@ if st.session_state.pop("welcome_pending", False):
     st.toast(f"Welcome {st.session_state['authenticated_user']}!", icon="👋")
 
 current_user = st.session_state.get("authenticated_user", "Unknown member")
+if current_user == "Sid" and not manage_app_view:
+    st.html("""
+        <style>
+        .st-key-oneshot_manage_app {
+            position: fixed !important;
+            right: max(16px, env(safe-area-inset-right));
+            bottom: max(16px, env(safe-area-inset-bottom));
+            width: fit-content !important;
+            z-index: 990;
+        }
+        .st-key-oneshot_manage_app a {
+            background: white !important;
+            border: 1px solid #d6e2fa !important;
+            border-radius: 24px !important;
+            box-shadow: 0 3px 12px #12234a22;
+            color: #12234a !important;
+            padding: 8px 16px !important;
+        }
+        .st-key-oneshot_manage_app a:hover { background: #e9f2ff !important; }
+        </style>
+    """)
+    with st.container(key="oneshot_manage_app"):
+        st.link_button("Manage app", "https://project-oneshot.streamlit.app/?oneshot_manage=1",
+                       icon=":material/settings:", help="Open Streamlit Community Cloud in a new tab")
 try:
     store, snapshot, CUSTOM_COMPANIES = load_database_snapshot(
         get_store, secret("DATABASE_URL"), STORE_INTERFACE_VERSION,
