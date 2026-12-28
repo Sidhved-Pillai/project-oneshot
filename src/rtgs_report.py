@@ -9,14 +9,6 @@ import xlwt
 
 
 # Exact field order used by the ICICI PAB vendor-upload workbook.
-SHYAM_HISTORY_BATCH = 'shyam-dtr-apr-aug-2026'
-
-
-def is_historical_dtr_import(record):
-    """Historical DTR advances never create standalone RTGS report rows."""
-    return record.get('batch_id') == SHYAM_HISTORY_BATCH
-
-
 RTGS_COLUMNS = [
     "PYMT_PROD_TYPE_CODE", "PYMT_MODE", "DEBIT_ACC_NO", "BNF_NAME",
     "BENE_ACC_NO", "BENE_IFSC", "AMOUNT", "DEBIT_NARR", "CREDIT_NARR",

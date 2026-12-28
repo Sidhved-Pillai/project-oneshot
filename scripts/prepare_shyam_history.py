@@ -15,7 +15,7 @@ from src.text_normalization import (
 )
 from src.transporter_profiles import canonical_transporter_name
 from src.trip_dtr_report import DTR_REVIEW_COLUMNS
-from src.rtgs_report import SHYAM_HISTORY_BATCH
+from src.historical_dtr_batch import SHYAM_HISTORY_BATCH
 from src.vehicle_normalization import canonical_vehicle_number
 from src.vehicle_placer import canonical_vehicle_placer
 

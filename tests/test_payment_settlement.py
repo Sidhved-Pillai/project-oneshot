@@ -305,7 +305,7 @@ def test_ledger_queues_master_and_alias_without_marking_paid(tmp_path, user):
 
 
 def test_historical_dtr_joins_rtgs_only_through_ledger_queue(tmp_path):
-    from src.rtgs_report import SHYAM_HISTORY_BATCH, is_historical_dtr_import
+    from src.historical_dtr_batch import SHYAM_HISTORY_BATCH, is_historical_dtr_import
 
     store = RequestStore(f'sqlite:///{tmp_path / "historical.db"}')
     number = trip(store, trip_date=dt.date(2026, 4, 10), batch_id=SHYAM_HISTORY_BATCH)
