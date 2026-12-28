@@ -91,7 +91,7 @@ def test_direct_expense_forms_hide_route_and_keep_existing_category_widget_ids()
     for user in ('Nikhat','Ajit','Manish'):
         app=AppTest.from_string(source+f'''\ncurrent_user={user!r}
 can_use_direct_expenses=True
-normalization_rows=[]
+normalization_rows=[{{'status':'Verified','vehicle_number':'MH04AB1234'}}]
 business_memory={{}}
 saved_expense_notice=None
 allowed_entry_branches=BRANCHES
@@ -99,6 +99,16 @@ render_direct_expenses()
 ''').run()
         assert not app.exception
         assert not any(w.label=='Route expense (₹)' for w in app.number_input)
+        unloading = next(w for w in app.number_input if w.label == 'Unloading charges (₹)')
+        next(w for w in app.selectbox if w.label == 'Branch *').select('Wada')
+        unloading.set_value(450).run()
+        assert not app.exception
+        assert next(w for w in app.button if w.label == 'Save & Add Another').disabled
+        assert any('Enter a vehicle number for Unloading charges' in error.value for error in app.error)
+        vehicle = next(w for w in app.selectbox if w.label == 'Vehicle name / number')
+        vehicle.select('MH04AB1234').run()
+        assert not app.exception
+        assert not next(w for w in app.button if w.label == 'Save & Add Another').disabled
         if user != 'Manish':
             salary=next(w for w in app.number_input if w.label=='Salary (₹)')
             assert salary.key.endswith('_category_2')

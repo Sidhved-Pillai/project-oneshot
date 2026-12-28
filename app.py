@@ -44,7 +44,7 @@ from src.invoice_display import dtr_invoice_text
 from src.number_format import format_inr, indian_number
 from src.expense_periods import PERIOD_EXPENSE_CATEGORIES, allocate_expenses_for_period, expense_periods, normalize_period, serialize_period
 from src.current_leaderboard import branch_trip_leaderboard
-from src import current_pnl_report_v6 as pnl_reporting
+from src import current_pnl_report_v7 as pnl_reporting
 from src.record_filters_v3 import DIRECT_EXPENSES, RECORD_TYPES, TRIP_RECORDS, direct_expense_headings, filter_direct_expenses, filter_record_type, filter_without_invoice_evidence, sort_records_by_date
 from src.records_export import export_records_excel
 from src.route_expense_export import direct_expense_download_records
@@ -64,7 +64,7 @@ from src.vehicle_normalization import canonical_vehicle_number
 from src.vehicle_placer import CANONICAL_VEHICLE_PLACERS, LOGIN_VEHICLE_PLACERS, canonical_vehicle_placer
 from src.company_brands import saint_gobain_brand
 from src.company_catalog_v2 import COMPANIES, ADD_NEW, NEEDS_COMPANY_REVIEW, COMPANY_REVIEW_USERS, company_choices, is_saint_gobain_name, is_unresolved_saint_gobain, is_unapproved_company
-from src.current_pnl_report_v6 import DIRECT_EXPENSE_COLUMNS
+from src.current_pnl_report_v7 import DIRECT_EXPENSE_COLUMNS
 from src.historical_pnl import combined_branch_pnl, historical_months
 from src.pnl_excel import export_pnl_rows
 from src.historical_dtr_batch import is_historical_dtr_import
@@ -127,6 +127,7 @@ NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]
 MANISH_DIRECT_EXPENSE_COLUMNS = [
     "Driver's salary", "Office & General expenses", "EMI", "Conveyance",
     "Insurance", "Vehicle Tax", "Repair and maintenance", "Passing expense", "Extra Expense", "RTO Challan & Fine", "Tyre Purchased",
+    "Unloading charges",
 ]
 ALL_DIRECT_EXPENSE_COLUMNS = [*DIRECT_EXPENSE_COLUMNS, "Passing expense", "Debit"]
 BRANCHES = ["Wada", "Pune", "Andheri", "Vadodara"]
@@ -1858,6 +1859,7 @@ def view_record(row):
         })
     if is_expense:
         display.update(raw.get("categories", {}))
+        display.setdefault("Unloading charges", 0.0)
         stored_periods = expense_periods(row)
         for category in PERIOD_EXPENSE_CATEGORIES:
             period = normalize_period(stored_periods.get(category))
@@ -1904,7 +1906,13 @@ def view_record(row):
     invalid_ashok_date = edited_trip_date is None or edited_trip_date < OPERATIONS_START
     if invalid_ashok_date:
         st.error("Enter a valid date in 2026 or later. Previous months are allowed.")
-    if save_clicked and editable and not (repair_reason_missing or invalid_ashok_date):
+    missing_unloading_vehicle = (
+        is_expense and number(edited_item.get("Unloading charges")) > 0
+        and not canonical_vehicle_number(edited_item.get("Vehicle"))
+    )
+    if missing_unloading_vehicle:
+        st.error("Enter a vehicle number for Unloading charges.")
+    if save_clicked and editable and not (repair_reason_missing or invalid_ashok_date or missing_unloading_vehicle):
         item = edited_item
         if is_vijay_record:
             item['LR No.'], item['Invoice No.'] = reconcile_vijay_identifiers(
@@ -2534,9 +2542,17 @@ def render_direct_expenses():
         invalid_expense_date = v['date'] is None or v['date'] < OPERATIONS_START
         if invalid_expense_date:
             st.error('Choose an expense date in 2026 or later.')
+        missing_unloading_vehicle = (
+            number(v["Unloading charges"]) > 0 and not canonical_vehicle_number(v["vehicle_number"])
+        )
+        if missing_unloading_vehicle:
+            st.error("Enter a vehicle number for Unloading charges.")
         if expense_total <= 0:
             st.caption('Enter at least one expense amount before saving.')
-        save_disabled = not can_use_direct_expenses or not v["branch"] or invalid_period or invalid_expense_date or expense_total <= 0
+        save_disabled = (
+            not can_use_direct_expenses or not v["branch"] or invalid_period or invalid_expense_date
+            or missing_unloading_vehicle or expense_total <= 0
+        )
         save_another_expense = st.button(
             "Save & Add Another", type="primary", key=f"{expense_prefix}_save_another",
             disabled=save_disabled,

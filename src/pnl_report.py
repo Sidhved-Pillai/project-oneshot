@@ -12,6 +12,7 @@ DIRECT_EXPENSE_COLUMNS = [
     "Route expense", "Bill discounting", "Salary", "Driver's salary", "Rent",
     "Office & General expenses", "Conveyance", "EMI", "Insurance", "Vehicle Tax",
     "Repair and maintenance", "Interest", "Extra Expense", "RTO Challan & Fine", "Tyre Purchased",
+    "Unloading charges",
 ]
 REPORT_EXPENSE_COLUMNS = [*DIRECT_EXPENSE_COLUMNS, "Passing expense", "Debit"]
 BRANCH_PNL_COLUMNS = [
@@ -206,7 +207,8 @@ def branch_pnl_summary(trip_rows, expense_rows, distribute_interest=True):
             "Revenue OS": revenue_outside,
             "Total Revenue": revenue_own + revenue_outside,
             "Transporter Freight": transporter,
-            "Extra Exp": categories["Route expense"] + categories["Extra Expense"] + categories["RTO Challan & Fine"] + vijay_other + _additional_trip_costs(trips),
+            "Extra Exp": (categories["Route expense"] + categories["Extra Expense"] + categories["RTO Challan & Fine"]
+                          + categories["Unloading charges"] + vijay_other + _additional_trip_costs(trips)),
             "Passing Exp": categories["Passing expense"],
             "Debit": categories["Debit"],
             "Bill Discounting": categories["Bill discounting"],
@@ -266,7 +268,9 @@ def vehicle_pnl_summary(trip_rows, expense_rows, ownership):
         other_trip_payments = _vijay_other_payments(own_trips)
         additional_trip_costs = _additional_trip_costs(own_trips)
         tyres = _category_total(own_expenses, "Tyre Purchased")
-        expenses = route + toll + diesel + other_trip_payments + driver_salary + emi + insurance + vehicle_tax + repairs + rto_challan + debit + additional_trip_costs + tyres
+        unloading = _category_total(own_expenses, "Unloading charges")
+        expenses = (route + toll + diesel + other_trip_payments + driver_salary + emi + insurance
+                    + vehicle_tax + repairs + rto_challan + debit + additional_trip_costs + tyres + unloading)
         rows = [
             {"Particular": "Revenue freight", "Amount": revenue},
             {"Particular": "Route expenses (UPI)", "Amount": -route},
@@ -285,6 +289,8 @@ def vehicle_pnl_summary(trip_rows, expense_rows, ownership):
             rows.insert(4, {"Particular": "Other trip payments", "Amount": -other_trip_payments})
         if tyres:
             rows.insert(4, {"Particular": "Tyre Purchased", "Amount": -tyres})
+        if unloading:
+            rows.insert(-1, {"Particular": "Unloading charges", "Amount": -unloading})
         if additional_trip_costs:
             rows.insert(4, {'Particular':'Halting and loading charges', 'Amount':-additional_trip_costs})
         return rows
@@ -344,7 +350,7 @@ def branch_vehicle_pnl_summary(trip_rows, expense_rows, ownership):
         rows.append({"Branch": branch, **{item["Particular"]: item["Amount"] for item in vertical}})
     if rows:
         total = {"Branch": "Total"}
-        for column in rows[0]:
+        for column in dict.fromkeys(column for row in rows for column in row):
             if column != "Branch":
                 total[column] = sum(float(row.get(column) or 0) for row in rows)
         rows.append(total)
