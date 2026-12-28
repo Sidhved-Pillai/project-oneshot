@@ -302,3 +302,20 @@ def test_ledger_queues_master_and_alias_without_marking_paid(tmp_path, user):
         assert (row['_paid'], row['_outstanding'], row['_awaiting'], row['_sendable']) == (0, 2000, 2000, 0)
     with pytest.raises(ValueError, match='available balance changed'):
         ledger_action(store, user, action, rows, records, queues, 'duplicate-batch')
+
+
+def test_historical_dtr_joins_rtgs_only_through_ledger_queue(tmp_path):
+    from src.rtgs_report import SHYAM_HISTORY_BATCH, is_historical_dtr_import
+
+    store = RequestStore(f'sqlite:///{tmp_path / "historical.db"}')
+    number = trip(store, trip_date=dt.date(2026, 4, 10), batch_id=SHYAM_HISTORY_BATCH)
+    source = store.get(number)
+    assert is_historical_dtr_import(source)
+    assert current(store, number)['_sendable'] == 2000
+    assert balance_rtgs_rows([source], store.list_balance_payments()) == []
+
+    assert store.queue_settlement_rtgs('Sid', {number: 2000}, 'historical-test') == 1
+    rows = balance_rtgs_rows([source], store.list_balance_payments())
+    assert len(rows) == 1
+    assert rows[0]['_balance_payment']
+    assert rows[0]['rtgs_advance'] == 2000

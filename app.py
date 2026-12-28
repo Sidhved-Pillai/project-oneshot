@@ -67,6 +67,7 @@ from src.company_catalog_v2 import COMPANIES, ADD_NEW, NEEDS_COMPANY_REVIEW, COM
 from src.current_pnl_report_v6 import DIRECT_EXPENSE_COLUMNS
 from src.historical_pnl import combined_branch_pnl, historical_months
 from src.pnl_excel import export_pnl_rows
+from src.rtgs_report import is_historical_dtr_import
 from src.payment_access_v2 import PENDING_PAYMENT_USERS
 from src.sid_dashboard import switch_to_reports
 from src.pnl_dashboard_v3 import render_pnl_dashboard as render_dashboard
@@ -3122,7 +3123,7 @@ def render_generate_reports():
                 billtee_candidates = billtee_rtgs_rows(
                     rtgs_trips, billtee_requests)
                 rtgs_candidates = balance_candidates + ([] if show_only_balance_payable else billtee_candidates + upi_candidates + list(reversed([
-                    item for item in trips if not workbook_record(item) and number(item.get("rtgs_advance")) > 0
+                    item for item in trips if not workbook_record(item) and not is_historical_dtr_import(item) and number(item.get("rtgs_advance")) > 0
                 ])))
                 rtgs_candidates = filter_report_rows([row for row in rtgs_candidates if start <= as_date(row.get('trip_date')) <= end], filters)
                 rtgs_candidates.sort(key=lambda row: 1 if row.get('rtgs_later') else 0 if row.get('rtgs_done') else 2)
