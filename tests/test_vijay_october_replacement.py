@@ -27,5 +27,5 @@ def test_replacement_workbook_reconciles_trips_repairs_and_pnl():
     assert all(row['rtgs_done'] for row in trips + expenses)
     report = branch_pnl_summary(trips, [{**row, 'categories': row['dtr_data']['categories']} for row in expenses])[0]
     assert (report['Total Revenue'], report['R & M'], report['Diesel'], report['Profit']) == (
-        4850536.0, 204413.0, 1354892.0, 1289365.0,
+        4850536.0, 0.0, 1354892.0, 1493778.0,
     )

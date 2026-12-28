@@ -1530,3 +1530,21 @@ def test_hot_deploy_modules_expose_current_workflow_contract():
     from src.records_store_v37 import RequestStore as CatalogRequestStore
     assert hasattr(CatalogRequestStore, "custom_company_names")
     assert callable(workflow_branch_vehicle_pnl_summary)
+
+
+def test_pnl_excludes_vijay_repairs_and_keeps_other_expenses():
+    trips = [{"branch": "Andheri", "ownership_type": "Own", "created_by": "Vijay",
+              "revenue": 10000, "dtr_data": {"Repairs & Maintenance": 600}}]
+    expenses = [
+        {"branch": "Andheri", "created_by": "Vijay", "amount": 1300,
+         "categories": {"Repair and maintenance": 1000, "EMI": 300}},
+        {"branch": "Andheri", "created_by": "Nikhat", "amount": 400,
+         "categories": {"Repair and maintenance": 400}},
+    ]
+    branch = branch_pnl_summary(trips, expenses)[0]
+    assert (branch["R & M"], branch["Expense"], branch["Profit"]) == (400, 700, 9300)
+    own = {row["Particular"]: row["Amount"] for row in vehicle_pnl_summary(trips, expenses, "Own")}
+    assert own["Repair and maintenance"] == -400
+    assert own["Net Profit / (Loss)"] == 9300
+    outside = {row["Particular"]: row["Amount"] for row in vehicle_pnl_summary([], expenses, "Outside")}
+    assert outside["Additional expenses"] == -700

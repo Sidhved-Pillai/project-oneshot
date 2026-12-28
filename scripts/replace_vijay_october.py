@@ -90,8 +90,8 @@ def _verify_report(trips, expenses):
               for row in expenses]
     branch = branch_pnl_summary(projected, direct)[0]
     expected = {'Branch': 'Andheri', 'Total Revenue': float(REVENUE_TOTAL),
-                'Diesel': float(DIESEL_TOTAL), 'R & M': float(REPAIR_TOTAL),
-                'Expense': 3561171.0, 'Profit': 1289365.0}
+                'Diesel': float(DIESEL_TOTAL), 'R & M': 0.0,
+                'Expense': 3356758.0, 'Profit': 1493778.0}
     for field, value in expected.items():
         if branch[field] != value:
             raise ValueError(f'P&L verification failed for {field}: {branch[field]!r} != {value!r}')

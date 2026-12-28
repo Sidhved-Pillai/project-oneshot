@@ -42,11 +42,7 @@ def pnl_summary(trip_rows, expense_rows):
     toll = sum(_amount(row.get("dtr_data", {}), "Toll Expense") for row in trip_rows)
     diesel = sum(_amount(row, "diesel_advance") for row in trip_rows)
     other_trip_payments = _vijay_other_payments(trip_rows) + _additional_trip_costs(trip_rows)
-    categories = {name: 0.0 for name in REPORT_EXPENSE_COLUMNS}
-    for row in expense_rows:
-        for name, value in row.get("categories", {}).items():
-            if name in categories:
-                categories[name] += _amount({name: value}, name)
+    categories = {name: _category_total(expense_rows, name) for name in REPORT_EXPENSE_COLUMNS}
     direct_total = sum(categories.values())
     gross = revenue - transporter
     rows = [
@@ -86,7 +82,15 @@ def _category_total(expense_rows, *names):
         _amount(row.get("categories", {}), name)
         for row in expense_rows
         for name in names
+        if name != "Repair and maintenance" or row.get("created_by") != "Vijay"
     )
+
+
+def _direct_expense_amount(row):
+    total = _amount(row, "amount")
+    if row.get("created_by") == "Vijay":
+        return max(0.0, total - _amount(row.get("categories", {}), "Repair and maintenance"))
+    return total
 
 
 def _additional_trip_costs(rows):
@@ -120,8 +124,8 @@ def _meaningful_trip(row):
 
 
 def _meaningful_expense(row):
-    return abs(_amount(row, "amount")) > 1e-9 or any(
-        abs(_amount(row.get("categories", {}), category)) > 1e-9
+    return abs(_direct_expense_amount(row)) > 1e-9 or any(
+        abs(_category_total((row,), category)) > 1e-9
         for category in REPORT_EXPENSE_COLUMNS
     )
 
@@ -199,6 +203,7 @@ def branch_pnl_summary(trip_rows, expense_rows, distribute_interest=True):
         toll = sum(_amount(row.get("dtr_data", {}), "Toll Expense") for row in own)
         repairs = categories["Repair and maintenance"] + sum(
             _amount(row.get("dtr_data", {}), "Repairs & Maintenance") for row in own
+            if row.get("created_by") != "Vijay"
         )
         vijay_other = _vijay_other_payments(own)
         row = {
@@ -261,7 +266,8 @@ def vehicle_pnl_summary(trip_rows, expense_rows, ownership):
         emi = _category_total(own_expenses, "EMI")
         insurance = _category_total(own_expenses, "Insurance")
         vehicle_tax = _category_total(own_expenses, "Vehicle Tax")
-        repairs = sum(_amount(row.get("dtr_data", {}), "Repairs & Maintenance") for row in own_trips)
+        repairs = sum(_amount(row.get("dtr_data", {}), "Repairs & Maintenance")
+                      for row in own_trips if row.get("created_by") != "Vijay")
         repairs += _category_total(own_expenses, "Repair and maintenance")
         rto_challan = _category_total(own_expenses, "RTO Challan & Fine")
         debit = _category_total(own_expenses, "Debit")
@@ -299,7 +305,7 @@ def vehicle_pnl_summary(trip_rows, expense_rows, ownership):
         revenue = sum(_amount(row, "revenue") for row in outside_trips)
         transporter = sum(_amount(row, "transporter_freight") for row in outside_trips)
         debit = _category_total(outside_expenses, "Debit")
-        direct_total = sum(_amount(row, "amount") for row in outside_expenses)
+        direct_total = sum(_direct_expense_amount(row) for row in outside_expenses)
         additional = direct_total - debit + _additional_trip_costs(outside_trips)
         return [
             {"Particular": "Revenue", "Amount": revenue},

@@ -11,7 +11,7 @@ def report_source(db_path, user='Sid'):
     tree=ast.parse(Path('app.py').read_text())
     modules={'src.expense_linking','src.invoice_display','src.number_format','src.expense_periods',
         'src.trip_dtr_report_v4','src.rtgs_report_v3','src.historical_dtr_batch','src.text_normalization_v2','src.transporter_profiles',
-        'src.vehicle_normalization','src.vehicle_placer','src.current_pnl_report_v7','src.report_filters_v6','src.report_status','src.report_filters','src.report_grid_v2','src.report_design','src.report_status',
+        'src.vehicle_normalization','src.vehicle_placer','src.current_pnl_report_v8','src.report_filters_v6','src.report_status','src.report_filters','src.report_grid_v2','src.report_design','src.report_status',
         'src.billtee_payments','src.upi_payments','src.balance_reconciliation','src.balance_payments',
         'src.report_scroll','src.dtr_dates','src.ashok_dates','src.vijay_finance','src.historical_pnl','src.pnl_excel'}
     helpers={'scope_report_rows','clean_text','number','as_date','unpack','ownership_matches','request_label',
@@ -27,7 +27,7 @@ from numbers import Number
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
-from src import current_pnl_report_v7 as pnl_reporting
+from src import current_pnl_report_v8 as pnl_reporting
 from src.request_store import RequestStore
 from src.rtgs_preview import preview_rtgs_report
 from tests.test_pending_payments import trip
@@ -217,15 +217,16 @@ render_generate_reports()""",
     apply(app, "P&L")
 
     table = next(item.value for item in app.markdown if "<th>Profit</th>" in item.value)
-    for value in ("Andheri", "38,79,206.00", "38,77,706.00"):
+    for value in ("Andheri", "38,79,206.00", "38,78,206.00"):
         assert value in table
     sheet = load_workbook(BytesIO(app.session_state["pnl_workbook"]))["P&L"]
     header, *data = sheet.iter_rows(min_row=3, values_only=True)
     rows = {row[0]: dict(zip(header, row)) for row in data}
     andheri = rows["Andheri"]
     assert andheri["Total Revenue"] == 3_879_206
-    assert andheri["Expense"] == 1500
-    assert andheri["Profit"] == 3_877_706
+    assert andheri["Expense"] == 1000
+    assert andheri["R & M"] == 0
+    assert andheri["Profit"] == 3_878_206
     assert rows["Total"]["Total Revenue"] == 3_882_206
     assert rows["Total"]["Profit"] == rows["Total"]["Total Revenue"] - rows["Total"]["Expense"]
 
