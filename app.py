@@ -84,6 +84,8 @@ from src.report_grid_v2 import report_editor
 from src.report_design import report_styles, report_heading, rtgs_summary, pnl_table, rtgs_search_options
 from src.billtee_payments import billtee_rtgs_rows
 from src.invoice_viewer import invoice_viewer_html
+from src.vijay_lr_matching import attachment_key as lr_attachment_key
+from src.vijay_lr_ui import render_match_lr
 from src.expense_duplicates import expense_duplicate_signature
 from src.expense_autofill import expense_identity_inputs
 from src.upi_payments import can_send_upi, upi_rtgs_rows
@@ -1743,7 +1745,7 @@ KNOWN_LOCATIONS = sorted({
     for row in normalization_rows for field in ("from_location", "to_location")
 } - {""}, key=str.casefold)
 is_special_member = current_user in SPECIAL_MEMBERS
-can_use_direct_expenses = is_special_member or current_user in {"Manish", "Vijay"}
+can_use_direct_expenses = is_special_member or current_user == "Manish"
 can_generate_reports = is_special_member or current_user == "Ashok"
 can_generate_pnl = current_user in PNL_MEMBERS
 record_branch_scope = LIMITED_RECORD_BRANCH.get(current_user)
@@ -1893,6 +1895,8 @@ def view_record(row):
         locked_columns.append('Company')
     if is_own_record:
         locked_columns.append("Profit / Loss")
+    if raw.get("_lr_match_extra"):
+        render_additional_lr_invoices(request_number)
     edited_item, replacement_evidence, save_clicked = record_form(
         display, {}, request_number, locked_columns, BRANCHES,
         load_evidence=lambda: store.get_evidence(request_number), can_edit=editable,
@@ -2168,7 +2172,7 @@ if current_user == 'Sid' and (pnl_request := st.session_state.pop('dashboard_pnl
     st.session_state['dashboard_pnl_jump'] = True
     st.session_state['report_apply_requested'] = True
 hidden_tabs = []
-if not can_use_direct_expenses:
+if not can_use_direct_expenses and current_user != "Vijay":
     hidden_tabs.append(2)
 if not can_generate_reports:
     hidden_tabs.append(4)
@@ -2205,7 +2209,7 @@ elif current_user in PENDING_PAYMENT_USERS:
     new_tab, expense_tab, records_tab, pending_tab, reports_tab, logs_tab = st.tabs(
         tab_names, default=remembered_tab(tab_names))
 else:
-    tab_names = ["New Entry", "Direct Expenses", "Records", "Generate Reports", "Logs"]
+    tab_names = ["New Entry", "Match LR" if current_user == "Vijay" else "Direct Expenses", "Records", "Generate Reports", "Logs"]
     new_tab, expense_tab, records_tab, reports_tab, logs_tab = st.tabs(tab_names, default=remembered_tab(tab_names))
 if can_use_direct_expenses:
     st.html('<style>.st-key-refresh_expense_snapshot{display:none!important}</style>')
@@ -2579,7 +2583,20 @@ def render_direct_expenses():
 
 if expense_tab is not None:
     with expense_tab:
-        render_direct_expenses()
+        if current_user == "Vijay":
+            render_match_lr(store, extract_intake, secret("GEMINI_API_KEY"), secret("GEMINI_MODEL"))
+        else:
+            render_direct_expenses()
+
+@st.fragment
+def render_additional_lr_invoices(request_number):
+    if st.button("View additional invoices", icon=":material/description:", key=f"lr_extra_{request_number}"):
+        for item in store.get_attachments(lr_attachment_key(request_number)):
+            st.download_button(
+                item["filename"], item["payload"], file_name=item["filename"],
+                mime=item["mime_type"], key=f'lr_attachment_{item["id"]}', on_click="ignore",
+            )
+
 
 @st.fragment
 def record_edit_control(record):
