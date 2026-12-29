@@ -57,24 +57,24 @@ def test_vijay_identifier_edit_syncs_only_the_single_changed_field():
     assert row['dtr_data']['LR No.'] == new
 
 
-def test_vijay_cash_billtee_and_toll_reach_branch_report_without_rtgs():
+def test_vijay_cash_billtee_and_toll_reach_branch_report_with_rtgs_in_route_expense():
     trip = project_vijay_records([vijay_trip()])[0]
     andheri = branch_pnl_summary([trip], [])[0]
     assert andheri["Revenue-Own"] == 10_000
     assert andheri["Transporter Freight"] == 0
-    assert andheri["UPI"] == 500
+    assert andheri["Route Expense"] == 1_250
     assert andheri["Diesel"] == 1_000
     assert andheri["Toll"] == 200
     assert andheri["Extra Exp"] == 550
-    assert andheri["Expense"] == 2_250
-    assert andheri["Profit"] == 7_750
+    assert andheri["Expense"] == 3_000
+    assert andheri["Profit"] == 7_000
 
 
 def test_vijay_other_payments_reach_own_vehicle_report():
     rows = vehicle_pnl_summary(project_vijay_records([vijay_trip()]), [], "Own")
     values = {row["Particular"]: row["Amount"] for row in rows}
     assert values["Other trip payments"] == -550
-    assert values["Net Profit / (Loss)"] == 7_750
+    assert values["Net Profit / (Loss)"] == 7_000
 
 
 def test_shyam_new_entry_and_vijay_ui_contracts_are_present():

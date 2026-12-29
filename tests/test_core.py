@@ -1267,11 +1267,11 @@ def test_own_vehicle_pnl_uses_requested_expenses():
     rows = vehicle_pnl_summary(trips, expenses, "Own")
     values = {row["Particular"]: row["Amount"] for row in rows}
     assert list(values) == [
-        "Revenue freight", "Route expenses (UPI)", "Toll charges", "Diesel amount",
+        "Revenue freight", "Route Expense", "Toll charges", "Diesel amount",
         "Driver's salary", "EMI", "Insurance", "Vehicle Tax",
         "Repair and maintenance", "RTO Challan & Fine", "Debit", "Net Profit / (Loss)",
     ]
-    assert values["Route expenses (UPI)"] == -2500
+    assert values["Route Expense"] == -2500
     assert values["Repair and maintenance"] == -1500
     assert values["RTO Challan & Fine"] == -750
     assert values["Net Profit / (Loss)"] == 25750
@@ -1283,7 +1283,7 @@ def test_own_vehicle_pnl_recovers_upi_from_embedded_dtr_data():
         "dtr_data": '{"UPI": 2750}',
     }]
     values = {row["Particular"]: row["Amount"] for row in vehicle_pnl_summary(trips, [], "Own")}
-    assert values["Route expenses (UPI)"] == -2750
+    assert values["Route Expense"] == -2750
     assert values["Net Profit / (Loss)"] == 7250
 
 
@@ -1346,7 +1346,7 @@ def test_both_vehicle_pnl_is_horizontal_and_branch_wise():
     assert list(rows[0]) == BRANCH_PNL_COLUMNS
     assert [row["Branch"] for row in rows] == ["Pune", "Wada", "Total"]
     pune, wada, total = rows
-    assert (pune["Revenue-Own"], pune["UPI"], pune["Diesel"], pune["Toll"]) == (20000, 1000, 4000, 500)
+    assert (pune["Revenue-Own"], pune["Route Expense"], pune["Diesel"], pune["Toll"]) == (20000, 1000, 4000, 500)
     assert pune["Driver's Salary"] == 2000
     assert pune["Extra Exp"] == 1000
     assert (pune["Expense"], pune["Profit"]) == (8500, 11500)

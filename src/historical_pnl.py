@@ -11,7 +11,7 @@ from .expense_periods import allocate_expenses_for_period
 
 HISTORICAL_COLUMNS = (
     "Branch", "Revenue-Own", "Revenue OS", "Total Revenue", "Transporter Freight",
-    "Extra Exp", "RTO Fine", "Bill Discounting", "UPI", "Salary", "Rent",
+    "Extra Exp", "RTO Fine", "Bill Discounting", "Route Expense", "Salary", "Rent",
     "Office Expense", "Conveyance", "EMI", "Insurance / Tax", "R & M", "Toll",
     "Driver's Salary", "Diesel", "Interest", "Expense", "Profit",
 )

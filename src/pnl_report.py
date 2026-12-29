@@ -17,7 +17,7 @@ DIRECT_EXPENSE_COLUMNS = [
 REPORT_EXPENSE_COLUMNS = [*DIRECT_EXPENSE_COLUMNS, "Passing expense", "Debit"]
 BRANCH_PNL_COLUMNS = [
     "Branch", "Revenue-Own", "Revenue OS", "Total Revenue", "Transporter Freight",
-    "Extra Exp", "Passing Exp", "Debit", "Bill Discounting", "UPI", "Salary", "Rent",
+    "Extra Exp", "Passing Exp", "Debit", "Bill Discounting", "Route Expense", "Salary", "Rent",
     "Office Expense", "Conveyance", "EMI", "Insurance", "Vehicle Tax", "R & M", "Toll",
     "Driver's Salary", "Diesel", "Interest", "Tyre Purchased", "Expense", "Profit",
 ]
@@ -44,6 +44,8 @@ def pnl_summary(trip_rows, expense_rows):
     other_trip_payments = _vijay_other_payments(trip_rows) + _additional_trip_costs(trip_rows)
     categories = {name: _category_total(expense_rows, name) for name in REPORT_EXPENSE_COLUMNS}
     direct_total = sum(categories.values())
+    route = _trip_route_expense(row for row in trip_rows if _canonical_ownership(row) == "Own")
+    categories["Route expense"] += route
     gross = revenue - transporter
     rows = [
         {"Particular": "Branch", "Amount": ", ".join(branches) or "—"},
@@ -52,10 +54,11 @@ def pnl_summary(trip_rows, expense_rows):
         {"Particular": "Gross Contribution", "Amount": gross},
         {"Particular": "Toll charges", "Amount": -toll},
         {"Particular": "Diesel", "Amount": -diesel},
-        *({"Particular": name, "Amount": -amount} for name, amount in categories.items()),
+        *({"Particular": "Route Expense" if name == "Route expense" else name, "Amount": -amount}
+          for name, amount in categories.items()),
         {"Particular": "Additional expenses", "Amount": -direct_total},
         {"Particular": "Total Direct Expenses", "Amount": -direct_total},
-        {"Particular": "Net Profit / (Loss)", "Amount": gross - toll - diesel - other_trip_payments - direct_total},
+        {"Particular": "Net Profit / (Loss)", "Amount": gross - toll - diesel - other_trip_payments - direct_total - route},
     ]
     if other_trip_payments:
         rows.insert(6, {"Particular": "Other trip payments", "Amount": -other_trip_payments})
@@ -101,6 +104,15 @@ def _additional_trip_costs(rows):
 def _trip_amount(row, field, dtr_field):
     stored = _amount(row, field)
     return stored if stored else _amount(row.get("dtr_data", {}), dtr_field)
+
+
+def _trip_route_expense(rows):
+    return sum(
+        _trip_amount(row, "upi", "UPI")
+        + (_trip_amount(row, "rtgs_advance", "RTGS ADVANCE")
+           if str(row.get("created_by") or "").strip() == "Vijay" else 0)
+        for row in rows
+    )
 
 
 def _vijay_other_payments(rows):
@@ -197,7 +209,7 @@ def branch_pnl_summary(trip_rows, expense_rows, distribute_interest=True):
         revenue_own = sum(_amount(row, "revenue") for row in own)
         revenue_outside = sum(_amount(row, "revenue") for row in outside)
         transporter = sum(_amount(row, "transporter_freight") for row in outside)
-        upi = sum(_trip_amount(row, "upi", "UPI") for row in own)
+        route = _trip_route_expense(own)
         diesel = sum(_trip_amount(row, "diesel_advance", "Diesel Adv.") for row in own)
         toll = sum(_amount(row.get("dtr_data", {}), "Toll Expense") for row in own)
         repairs = categories["Repair and maintenance"] + sum(
@@ -216,7 +228,7 @@ def branch_pnl_summary(trip_rows, expense_rows, distribute_interest=True):
             "Passing Exp": categories["Passing expense"],
             "Debit": categories["Debit"],
             "Bill Discounting": categories["Bill discounting"],
-            "UPI": upi,
+            "Route Expense": route,
             "Salary": categories["Salary"],
             "Rent": categories["Rent"],
             "Office Expense": categories["Office & General expenses"],
@@ -258,7 +270,7 @@ def vehicle_pnl_summary(trip_rows, expense_rows, ownership):
 
     def own_rows():
         revenue = sum(_amount(row, "revenue") for row in own_trips)
-        route = sum(_trip_amount(row, "upi", "UPI") for row in own_trips)
+        route = _trip_route_expense(own_trips)
         toll = sum(_amount(row.get("dtr_data", {}), "Toll Expense") for row in own_trips)
         diesel = sum(_trip_amount(row, "diesel_advance", "Diesel Adv.") for row in own_trips)
         driver_salary = _category_total(own_expenses, "Driver's salary")
@@ -278,7 +290,7 @@ def vehicle_pnl_summary(trip_rows, expense_rows, ownership):
                     + vehicle_tax + repairs + rto_challan + debit + additional_trip_costs + tyres + unloading)
         rows = [
             {"Particular": "Revenue freight", "Amount": revenue},
-            {"Particular": "Route expenses (UPI)", "Amount": -route},
+            {"Particular": "Route Expense", "Amount": -route},
             {"Particular": "Toll charges", "Amount": -toll},
             {"Particular": "Diesel amount", "Amount": -diesel},
             {"Particular": "Driver's salary", "Amount": -driver_salary},
