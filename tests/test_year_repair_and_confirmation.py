@@ -124,7 +124,7 @@ def test_manual_entry_remembers_location_after_confirming_prior_month(tmp_path, 
     app.selectbox(key='trip_0_company_name').select('Empty Vehicle').run()
     app.date_input(key='trip_0_date').set_value(prior_month)
     app.text_input(key='trip_0_vehicle_number').set_value('MH01AA1234')
-    app.selectbox(key='trip_0_from_location').select('Pune')
+    app.selectbox(key='trip_0_from_location').select('Talegaon')
     app.selectbox(key='trip_0_to_location').set_value('New Warehouse Gate 6')
     app.run()
     app.button(key='trip_0_save').click().run()
@@ -136,5 +136,6 @@ def test_manual_entry_remembers_location_after_confirming_prior_month(tmp_path, 
     saved = next(row for row in rows if row['created_by'] == 'Nitish')
     assert saved['trip_date'] == prior_month
     assert saved['to_location'] == 'New Warehouse Gate 6'
-    for field in ('from_location', 'to_location'):
-        assert 'New Warehouse Gate 6' in app.selectbox(key=f'trip_1_{field}').options
+    assert saved['from_location'] == 'Talegaon'
+    assert 'New Warehouse Gate 6' in app.selectbox(key='trip_1_to_location').options
+    assert app.selectbox(key='trip_1_from_location').options == ['Talegaon','Shirwal','Pirangut','Wadki']

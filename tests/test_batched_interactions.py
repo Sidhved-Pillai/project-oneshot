@@ -299,3 +299,19 @@ def test_ajit_and_nitish_new_entry_restores_saved_transporter_bank_details():
         assert values['beneficiary_name'] == 'Test Payee'
         assert values['beneficiary_account_number'] == '000001'
         assert values['beneficiary_ifsc_code'] == 'TEST0000001'
+
+
+def test_nitish_new_entry_from_only_four_depots_without_changing_to_or_other_roles():
+    rows = [{"from_location": "Mumbai", "to_location": "Nashik"}]
+    app = trip_app('Nitish',rows,initial_state={'test_from_location':'Mumbai'})
+    assert not app.exception
+    origin=next(w for w in app.selectbox if w.label == 'From *')
+    assert origin.options == ['Talegaon','Shirwal','Pirangut','Wadki']
+    assert origin.value is None
+    origin.select('Pirangut').run()
+    assert not app.exception
+    assert app.session_state['test_returned_values']['from_location'] == 'Pirangut'
+    assert 'Nashik' in next(w for w in app.selectbox if w.label == 'To *').options
+    other = trip_app('Ajit',rows)
+    assert not other.exception
+    assert 'Mumbai' in next(w for w in other.selectbox if w.label == 'From *').options

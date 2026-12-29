@@ -103,7 +103,7 @@ def test_new_entry_clears_autofill_when_upload_is_removed(tmp_path, monkeypatch)
     monkeypatch.setattr('src.entry_drafts.entry_draft_bridge', lambda *args: None)
     monkeypatch.setattr('src.invoice_recovery_v4.recover_entry_fields', lambda result, *args: result)
     row = DTRIntakeRow(company_name='Bisleri International Private Limited', branch='Pune',
-                       vehicle_number='MH12AB1234', from_location='Pune', to_location='Wada',
+                       vehicle_number='MH12AB1234', from_location='Talegaon', to_location='Wada',
                        invoice_number='INV-1', date='2026-10-01')
     monkeypatch.setattr('src.ai_intake_v8.extract_intake', lambda *args: (SimpleNamespace(rows=[row]), None))
     uploads = []
@@ -127,7 +127,7 @@ def test_new_entry_clears_autofill_when_upload_is_removed(tmp_path, monkeypatch)
     app.run()
     assert not app.exception
     assert app.text_input(key='trip_0_invoice_number').value == 'INV-1'
-    assert app.selectbox(key='trip_0_from_location').value == 'Pune'
+    assert app.selectbox(key='trip_0_from_location').value == 'Talegaon'
     app.text_input(key='trip_0_vehicle_number').set_value('MH12AB5678').run()
 
     uploads.clear()

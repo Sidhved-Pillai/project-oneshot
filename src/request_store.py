@@ -246,6 +246,8 @@ class RequestStore(SettlementStore):
             url = "postgresql+psycopg://" + url.removeprefix("postgresql://")
         self.url = url
         self.engine = engine if engine is not None else create_engine(url, **engine_options(url))
+        from .versioned_snapshot import VersionedTripSnapshot
+        self._trip_snapshot = VersionedTripSnapshot()
         metadata.create_all(self.engine)
         settlement_metadata.create_all(self.engine)
         self._migrate_existing_database()
@@ -1372,9 +1374,12 @@ class RequestStore(SettlementStore):
         """Fresh dashboard data using one connection, without time-based caching."""
         balances, upi, logs = {}, {}, []
         with self.engine.connect() as conn:
-            rows = [dict(row) for row in conn.execute(select(*REQUEST_METADATA_COLUMNS).where(
-                requests.c.status != 'Cancelled', requests.c.is_archived.is_(False),
-            ).order_by(requests.c.trip_date.desc(), requests.c.id.desc())).mappings()]
+            # Keep the row set fresh on every read, but transfer unchanged
+            # PostgreSQL trip metadata only once for this shared store.
+            if not hasattr(self, '_trip_snapshot'):
+                from .versioned_snapshot import VersionedTripSnapshot
+                self._trip_snapshot = VersionedTripSnapshot()
+            rows = self._trip_snapshot.read(conn)
             if include_payments:
                 from .payment_settlement import payment_records,annotate_queues
                 settlements=[]

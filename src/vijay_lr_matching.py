@@ -27,15 +27,32 @@ def record_tokens(row):
                            *(value for key, value in raw.items() if key.startswith("Invoice No. "))])
 
 
+class CandidateIndex:
+    """Index identifiers once per upload; keep existing exact matching semantics."""
+    def __init__(self, candidates):
+        self.rows = tuple(candidates)
+        self.by_identifier = {}
+        for index, row in enumerate(self.rows):
+            for token in record_tokens(row):
+                self.by_identifier.setdefault(token, []).append(index)
+
+    def eligible(self, identifiers):
+        indices = set()
+        for token in identifiers:
+            indices.update(self.by_identifier.get(token, ()))
+        return [self.rows[i] for i in sorted(indices)]
+
+
 def match_trip(extracted, candidates):
     """Require an exact identifier. Use corroborating details to resolve duplicates."""
+    index = candidates if isinstance(candidates, CandidateIndex) else CandidateIndex(candidates)
     matches = {}
     for item in extracted:
         identifiers = invoice_tokens([item.get("invoice_number"), item.get("lr_number"),
                                       *(item.get("invoice_numbers") or [])])
         if not identifiers:
             continue
-        eligible = [row for row in candidates if identifiers & record_tokens(row)]
+        eligible = index.eligible(identifiers)
         vehicle = canonical_vehicle_number(item.get("vehicle_number"))
         if vehicle:
             eligible = [row for row in eligible if canonical_vehicle_number(row.get("vehicle_number")) == vehicle]
@@ -52,11 +69,25 @@ def match_trip(extracted, candidates):
 
 
 def active_vijay_trips(store):
+    # Matching does not need all business/payment metadata; the final save
+    # always rechecks the current full record under its existing row lock.
+    columns = (requests.c.request_number, requests.c.invoice_number,
+               requests.c.dtr_data, requests.c.vehicle_number, requests.c.trip_date,
+               requests.c.branch, requests.c.from_location, requests.c.to_location,
+               requests.c.revenue)
     with store.engine.connect() as conn:
-        return [dict(row) for row in conn.execute(select(*REQUEST_METADATA_COLUMNS).where(
+        rows = conn.execute(select(*columns).where(
             requests.c.created_by == "Vijay", requests.c.is_archived.is_(False),
             requests.c.status != "Cancelled", requests.c.report_scope.in_(("DTR", "Both")),
-        )).mappings()]
+        )).mappings()
+        candidates = []
+        for row in rows:
+            item = dict(row)
+            raw = json.loads(item["dtr_data"] or "{}")
+            item["dtr_data"] = json.dumps({key: value for key, value in raw.items()
+                                           if key in ("Invoice No.", "LR No.") or key.startswith("Invoice No. ")})
+            candidates.append(item)
+        return candidates
 
 
 def attachment_key(number):

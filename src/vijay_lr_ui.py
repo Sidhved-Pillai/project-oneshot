@@ -2,6 +2,8 @@
 import html
 import json
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore
 from pathlib import Path
 
 import streamlit as st
@@ -10,13 +12,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from .invoice_display import dtr_invoice_text
 from .number_format import format_inr
 from .vijay_lr_matching import (
-    BATCH_ACTION, MAX_BYTES, MIME_TYPES, active_vijay_trips, match_trip,
+    BATCH_ACTION, MAX_BYTES, MIME_TYPES, CandidateIndex, active_vijay_trips, match_trip,
     recent_uploads, save_match, timestamp,
 )
 
 JOB = "_vijay_lr_job"
 RESULT = "_vijay_lr_result"
 GENERATION = "_vijay_lr_upload_generation"
+_SCAN_SLOTS = BoundedSemaphore(2)
 CSS = Path(__file__).with_name("vijay_lr.css").read_text(encoding="utf-8")
 
 
@@ -47,30 +50,45 @@ def _file_payload(upload):
     return {"filename": upload.name, "mime_type": mime, "data": payload}
 
 
-def _process(store, job, extract, api_key, model):
-    file = job["files"][len(job["results"])]
-    result = {"filename": file["filename"]}
+def _scan(file, extract, api_key, model):
+    # Gemini calls are independent, and no database connection or Streamlit
+    # session state is held by the OCR workers. Bound concurrency across jobs.
     try:
-        extraction, _ = extract(
-            api_key, "ENTRY",
-            "Read the exact printed invoice and LR identifiers, vehicle and date for each invoice in this file. "
-            "Keep separate invoices in separate rows. Leave unreadable fields blank. Never guess identifiers.",
-            [file], model, high_detail=True,
-        )
-        match, reason = match_trip([row.model_dump() for row in extraction.rows], job["candidates"])
-        if match:
-            save_match(store, "Vijay", match, file)
-            raw = json.loads(match.get("dtr_data") or "{}")
-            result.update({
-                "record": match["request_number"], "Branch": match["branch"],
-                "Trip Date": match["trip_date"].strftime("%d %b %Y"), "Vehicle No.": match["vehicle_number"],
-                "LR No.": dtr_invoice_text(raw.get("LR No.")),
-                "Invoice No.": dtr_invoice_text(match.get("invoice_number") or raw.get("Invoice No.")),
-                "From – To": f'{match["from_location"] or "—"} → {match["to_location"] or "—"}',
-                "Revenue (₹)": format_inr(match.get("revenue") or 0),
-            })
+        with _SCAN_SLOTS:
+            extraction, _ = extract(
+                api_key, "ENTRY",
+                "Read the exact printed invoice and LR identifiers, vehicle and date for each invoice in this file. "
+                "Keep separate invoices in separate rows. Leave unreadable fields blank. Never guess identifiers.",
+                [file], model, high_detail=True,
+            )
+        return [row.model_dump() for row in extraction.rows], None
+    except Exception:
+        return None, "Could not read this invoice. Check the file and try again."
+
+
+def _save_result(store, job, file, scan):
+    result = {"filename": file["filename"]}
+    extracted, error = scan
+    try:
+        if error:
+            result["reason"] = error
         else:
-            result["reason"] = reason
+            match, reason = match_trip(extracted, job["candidate_index"])
+            if match:
+                # Keep transactional writes and the existing row/identity
+                # checks ordered on the script thread. Never race two saves.
+                save_match(store, "Vijay", match, file)
+                raw = json.loads(match.get("dtr_data") or "{}")
+                result.update({
+                    "record": match["request_number"], "Branch": match["branch"],
+                    "Trip Date": match["trip_date"].strftime("%d %b %Y"), "Vehicle No.": match["vehicle_number"],
+                    "LR No.": dtr_invoice_text(raw.get("LR No.")),
+                    "Invoice No.": dtr_invoice_text(match.get("invoice_number") or raw.get("Invoice No.")),
+                    "From – To": f'{match["from_location"] or "—"} → {match["to_location"] or "—"}',
+                    "Revenue (₹)": format_inr(match.get("revenue") or 0),
+                })
+            else:
+                result["reason"] = reason
     except ValueError as exc:
         result["reason"] = str(exc) if str(exc).startswith("This trip changed") else "Could not read or match this invoice."
     except SQLAlchemyError:
@@ -78,6 +96,24 @@ def _process(store, job, extract, api_key, model):
     except Exception:
         result["reason"] = "Could not read this invoice. Check the file and try again."
     job["results"].append(result)
+
+
+def _process(store, job, extract, api_key, model):
+    if "candidate_index" not in job:
+        job["candidate_index"] = CandidateIndex(job.pop("candidates"))
+    start = len(job["results"])
+    files = job["files"][start:start + 2]
+    if not files:
+        return
+    # Read up to two invoices in parallel; finish both scans before ordered
+    # saves. A failed scan is isolated and does not cancel its partner.
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="match-lr") as pool:
+        futures = [pool.submit(_scan, file, extract, api_key, model) for file in files]
+        for offset, (file, future) in enumerate(zip(files, futures)):
+            _save_result(store, job, file, future.result())
+            # Release our reference to completed evidence; retain file count
+            # and name for progress/history only.
+            job["files"][start + offset] = {"filename": file["filename"]}
 
 
 def _matched(batch):

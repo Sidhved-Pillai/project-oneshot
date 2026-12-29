@@ -28,11 +28,12 @@ from src.ai_intake_v8 import extract_intake, merge_same_trip_intake_rows, should
 from src.case_jar import bisleri_invoice_candidates, bisleri_invoice_quantities, case_jar_totals, is_bisleri_invoice
 from src.invoice_recovery_v4 import PRIORITY_FIELDS, scan_context, recover_entry_fields
 from src.pending_payments_v22 import render_pending_payments
-from src.database_recovery_store import RequestStore, database_url
+from src.database_recovery_store_v2 import RequestStore, database_url
 from src.app_database import app_database_engine, app_database_url, load_database_snapshot, log_database_startup_failure
 from src.trip_notes_v2 import render_trip_note_control, trip_note_styles
 from src.business_memory_v4 import build_business_memory, recall
 from src.config import ROOT
+from src.row_cache_digest import row_cache_digest
 from src.entry_finance import advance_summary, diesel_expense
 from src.entry_state import (
     clear_entry_state, clear_expense_state, entry_state_prefix, expense_state_prefix,
@@ -85,7 +86,7 @@ from src.report_design import report_styles, report_heading, rtgs_summary, pnl_t
 from src.billtee_payments import billtee_rtgs_rows
 from src.invoice_viewer import invoice_viewer_html
 from src.vijay_lr_matching import attachment_key as lr_attachment_key
-from src.vijay_lr_ui import render_match_lr
+from src.vijay_lr_ui_v2 import render_match_lr
 from src.expense_duplicates import expense_duplicate_signature
 from src.expense_autofill import expense_identity_inputs
 from src.upi_payments import can_send_upi, upi_rtgs_rows
@@ -122,7 +123,7 @@ st.markdown(
 )
 hide_manage_app()
 route_to_install_page()
-STORE_INTERFACE_VERSION = 51
+STORE_INTERFACE_VERSION = 52
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
 NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]
@@ -178,18 +179,18 @@ def get_store(url, interface_version):
     return result
 
 
-@st.cache_data(show_spinner=False, max_entries=12)
+@st.cache_data(show_spinner=False, max_entries=12, hash_funcs={list: row_cache_digest})
 def cached_business_memory(rows, profile_revision=4):
     return build_business_memory(rows)  # Rebuild cached suggestions using the transporter masters.
 
 
-@st.cache_data(show_spinner=False, max_entries=12)
+@st.cache_data(show_spinner=False, max_entries=12, hash_funcs={list: row_cache_digest})
 def cached_records_excel(rows):
     # Revision 3: include trip-linked route costs in the Route expense column.
     return export_records_excel(rows)
 
 
-@st.cache_data(show_spinner=False, max_entries=12)
+@st.cache_data(show_spinner=False, max_entries=12, hash_funcs={list: row_cache_digest})
 def cached_expenses_excel(rows):
     # Revision 3: combine saved direct expenses with filtered trip route costs.
     return export_records_excel(rows, direct_expenses=True)
@@ -201,7 +202,7 @@ def cached_dtr_excel(frame):
     return export_operational_dtr(frame)
 
 
-@st.cache_data(show_spinner=False, max_entries=12)
+@st.cache_data(show_spinner=False, max_entries=12, hash_funcs={list: row_cache_digest})
 def cached_report_dtr_frame(ordered_trips, known_companies, known_locations):
     records = []
     for i, row in enumerate(ordered_trips, 1):
@@ -252,7 +253,7 @@ def cached_rtgs_excel(frame, report_date):
     return export_rtgs(frame, report_date)
 
 
-@st.cache_data(show_spinner=False, max_entries=12)
+@st.cache_data(show_spinner=False, max_entries=12, hash_funcs={list: row_cache_digest})
 def cached_pnl_excel(rows, start, end):
     return export_pnl_rows(rows, start, end)
 
@@ -1233,6 +1234,18 @@ def update_manish_diesel(prefix, changed):
 def trip_location_selector(column, label, prefix, field, extra_options=()):
     key = f"{prefix}_{field}"
     selected = clean_text(st.session_state.get(key))
+    if current_user == "Nitish" and field == "from_location":
+        # Only the approved depots are valid for Nitish's new trips.
+        # A stale draft or OCR result outside this list must be reviewed,
+        # not silently retained or mapped to a different depot.
+        options = ["Talegaon", "Shirwal", "Pirangut", "Wadki"]
+        approved = {location.casefold(): location for location in options}.get(selected.casefold())
+        if selected and not approved:
+            column.caption("Select one of your four approved From locations.")
+        if key in st.session_state:
+            st.session_state[key] = approved
+        return column.selectbox(label, options, index=options.index(approved) if approved else None,
+                                key=key, accept_new_options=False, placeholder="Select a location") or ""
     options = sorted(set(KNOWN_LOCATIONS) | set(extra_options), key=str.casefold) if extra_options else KNOWN_LOCATIONS
     if selected:
         selected = next((location for location in options if location.casefold() == selected.casefold()), selected)
@@ -2362,7 +2375,8 @@ def render_new_entry():
                 save_disabled = (not values['branch'] or not values['company_name']
                                  or not values['vehicle_number'] or missing_invoice or repair_reason_missing
                                  or invalid_operational_date
-                                 or values['invalid_new_company'])
+                                 or values['invalid_new_company']
+                                 or (current_user == 'Nitish' and not values['from_location']))
             save_target = layout_targets['save'] if current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"} else st
             if save_target.button("Save and Add Another" if current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"} else "Save and Another Entry", type="primary", disabled=save_disabled, key=f"{entry_prefix}_save", use_container_width=current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam"}):
                 payload = {**trip_payload(values, files, invoice_filename), 'created_by': current_user}

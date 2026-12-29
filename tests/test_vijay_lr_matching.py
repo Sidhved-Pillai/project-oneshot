@@ -107,3 +107,61 @@ render_match_lr(store, extract, "key", None)
     assert json.loads(store.get(number)["dtr_data"])["LR Status"] == "Received"
     from src.vijay_lr_matching import recent_uploads
     assert recent_uploads(store)[0]["results"][0]["record"] == number
+
+
+def test_index_matches_existing_ambiguity_and_exact_identity(tmp_path):
+    from src.vijay_lr_matching import CandidateIndex
+    store = RequestStore(f'sqlite:///{tmp_path / "index.db"}')
+    first = make_trip(store, "TON270000100 / TON270000101")
+    second = make_trip(store, "TON270000100", vehicle="MH04AB4321")
+    candidates = active_vijay_trips(store)
+    assert all('beneficiary_name' not in row and 'rtgs_data' not in row for row in candidates)
+    index = CandidateIndex(candidates)
+    assert match_trip([{"invoice_number": "TON270000101"}], index)[0]["request_number"] == first
+    assert match_trip([{"invoice_number": "TON270000100"}], index)[0] is None
+    assert match_trip([{"invoice_number": "TON270000100", "vehicle_number": "MH04AB4321"}], index)[0]["request_number"] == second
+
+
+def test_two_scans_are_concurrent_but_saves_ordered_and_failure_isolated(tmp_path):
+    from types import SimpleNamespace
+    from threading import Barrier
+    from src.vijay_lr_ui import _process
+    store = RequestStore(f'sqlite:///{tmp_path / "parallel.db"}')
+    first = make_trip(store, "TON270000100")
+    second = make_trip(store, "TON270000101")
+    barrier = Barrier(2, timeout=5)
+    def extract(*args, **kwargs):
+        file = args[3][0]
+        barrier.wait()
+        if file["filename"] == "bad.jpg":
+            raise ValueError("Unreadable")
+        row = SimpleNamespace(model_dump=lambda: {"invoice_number": "TON270000100"})
+        return SimpleNamespace(rows=[row]), "test"
+    job = {"files": [{"filename": "good.jpg", "mime_type": "image/jpeg", "data": b"good"},
+                     {"filename": "bad.jpg", "mime_type": "image/jpeg", "data": b"bad"},
+                     {"filename": "later.jpg", "mime_type": "image/jpeg", "data": b"later"}],
+           "candidates": active_vijay_trips(store), "results": []}
+    _process(store, job, extract, "key", None)
+    assert [result["filename"] for result in job["results"]] == ["good.jpg", "bad.jpg"]
+    assert job["results"][0]["record"] == first
+    assert job["results"][1]["reason"]
+    assert store.get_evidence(first)["source_image"] == b"good"
+    assert not store.get_evidence(second)["source_image"]
+    assert job["files"][0] == {"filename": "good.jpg"}
+    assert job["files"][2]["data"] == b"later"
+
+
+def test_parallel_same_trip_keeps_extra_evidence_sequentially(tmp_path):
+    from types import SimpleNamespace
+    from src.vijay_lr_ui import _process
+    store = RequestStore(f'sqlite:///{tmp_path / "same-trip.db"}')
+    number = make_trip(store, "TON270000100")
+    def extract(*args, **kwargs):
+        return SimpleNamespace(rows=[SimpleNamespace(model_dump=lambda: {"invoice_number": "TON270000100"})]), "model"
+    job = {"files": [{"filename": "a.jpg", "mime_type": "image/jpeg", "data": b"a"},
+                     {"filename": "b.jpg", "mime_type": "image/jpeg", "data": b"b"}],
+           "candidates": active_vijay_trips(store), "results": []}
+    _process(store, job, extract, "key", None)
+    assert [result.get("record") for result in job["results"]] == [number,number]
+    assert store.get_evidence(number)["source_image"] == b"a"
+    assert [item["payload"] for item in store.get_attachments(attachment_key(number))] == [b"b"]
