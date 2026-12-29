@@ -104,10 +104,9 @@ def _trip_amount(row, field, dtr_field):
 
 
 def _vijay_other_payments(rows):
-    """Cash, RTGS and Billtee are operating expenses for Vijay's own fleet."""
+    """Cash and Billtee are operating expenses for Vijay's own fleet."""
     return sum(
         _amount(row, "cash_advance")
-        + _amount(row, "rtgs_advance")
         + _amount(row.get("dtr_data", {}), "Billtee")
         for row in rows
         if str(row.get("created_by") or "").strip() == "Vijay"

@@ -44,7 +44,7 @@ from src.invoice_display import dtr_invoice_text
 from src.number_format import format_inr, indian_number
 from src.expense_periods import PERIOD_EXPENSE_CATEGORIES, allocate_expenses_for_period, expense_periods, normalize_period, serialize_period
 from src.current_leaderboard import branch_trip_leaderboard
-from src import current_pnl_report_v8 as pnl_reporting
+from src import current_pnl_report_v9 as pnl_reporting
 from src.record_filters_v3 import DIRECT_EXPENSES, RECORD_TYPES, TRIP_RECORDS, direct_expense_headings, filter_direct_expenses, filter_record_type, filter_without_invoice_evidence, sort_records_by_date
 from src.records_export import export_records_excel
 from src.route_expense_export import direct_expense_download_records
@@ -64,7 +64,7 @@ from src.vehicle_normalization import canonical_vehicle_number
 from src.vehicle_placer import CANONICAL_VEHICLE_PLACERS, LOGIN_VEHICLE_PLACERS, canonical_vehicle_placer
 from src.company_brands import saint_gobain_brand
 from src.company_catalog_v2 import COMPANIES, ADD_NEW, NEEDS_COMPANY_REVIEW, COMPANY_REVIEW_USERS, company_choices, is_saint_gobain_name, is_unresolved_saint_gobain, is_unapproved_company
-from src.current_pnl_report_v8 import DIRECT_EXPENSE_COLUMNS
+from src.current_pnl_report_v9 import DIRECT_EXPENSE_COLUMNS
 from src.historical_pnl import combined_branch_pnl, historical_months
 from src.pnl_excel import export_pnl_rows
 from src.historical_dtr_batch import is_historical_dtr_import

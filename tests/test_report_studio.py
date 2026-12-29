@@ -11,7 +11,7 @@ def report_source(db_path, user='Sid'):
     tree=ast.parse(Path('app.py').read_text())
     modules={'src.expense_linking','src.invoice_display','src.number_format','src.expense_periods',
         'src.trip_dtr_report_v4','src.rtgs_report_v3','src.historical_dtr_batch','src.text_normalization_v2','src.transporter_profiles',
-        'src.vehicle_normalization','src.vehicle_placer','src.current_pnl_report_v8','src.report_filters_v6','src.report_status','src.report_filters','src.report_grid_v2','src.report_design','src.report_status',
+        'src.vehicle_normalization','src.vehicle_placer','src.current_pnl_report_v9','src.report_filters_v6','src.report_status','src.report_filters','src.report_grid_v2','src.report_design','src.report_status',
         'src.billtee_payments','src.upi_payments','src.balance_reconciliation','src.balance_payments',
         'src.report_scroll','src.dtr_dates','src.ashok_dates','src.vijay_finance','src.historical_pnl','src.pnl_excel'}
     helpers={'scope_report_rows','clean_text','number','as_date','unpack','ownership_matches','request_label',
@@ -27,7 +27,7 @@ from numbers import Number
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
-from src import current_pnl_report_v8 as pnl_reporting
+from src import current_pnl_report_v9 as pnl_reporting
 from src.request_store import RequestStore
 from src.rtgs_preview import preview_rtgs_report
 from tests.test_pending_payments import trip
