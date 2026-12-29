@@ -25,18 +25,18 @@ st.write('APPLIED: ' + filters['record_type'])
     assert app.session_state['applied_records_filters_Sid']['start'] == dt.date(2026,10,1)
 
 
-def trip_app(user, rows=None, initial_state=None):
+def trip_app(user, rows=None, initial_state=None, *, use_business_memory=False):
     tree = ast.parse(Path('app.py').read_text())
     imports = [n for n in tree.body if isinstance(n,(ast.Import,ast.ImportFrom))]
     definitions = [n for n in tree.body if isinstance(n,ast.FunctionDef) and not n.decorator_list]
     constants = [n for n in tree.body if isinstance(n,ast.Assign) and
                  any(isinstance(t,ast.Name) and t.id in {'PAYMENT_FIELDS','BRANCHES'} for t in n.targets)]
     source = '\n'.join(ast.unparse(n) for n in imports + constants + definitions)
-    source += f"\ncurrent_user = {user!r}\n"
+    source += f"\ncurrent_user = {user!r}\nuse_business_memory = {use_business_memory!r}\n"
     source += '''
 normalization_rows = ''' + repr(rows or []) + '''
-business_memory = {}
-historical_business_memory = {}
+historical_business_memory = build_business_memory(normalization_rows) if use_business_memory else {}
+business_memory = historical_business_memory
 KNOWN_COMPANIES = []
 CUSTOM_COMPANIES = []
 KNOWN_LOCATIONS = sorted({row[field] for row in normalization_rows
@@ -44,14 +44,14 @@ KNOWN_LOCATIONS = sorted({row[field] for row in normalization_rows
 st.session_state.setdefault('test_branch','Pune' if current_user != 'Vijay' else 'Andheri')
 st.session_state.setdefault('test_ownership_type','Outside')
 st.session_state.setdefault('test_vehicle_number','MH14JL9818' if current_user != 'Vijay' else 'MH17AG4504')
-values = trip_form('test', {}, BRANCHES, simplified=current_user == 'Manish')
+values = trip_form('test', business_memory, BRANCHES, simplified=current_user == 'Manish')
 st.session_state['test_returned_values'] = values
 if values['company_name'] == 'Empty Vehicle' and values['from_location'] and values['to_location'] and values['vehicle_number']:
     st.session_state['test_payload'] = trip_payload(values, [])
 if 'cases' in values and values['invoice_number'] and not values.get('incomplete_bisleri_invoices'):
     st.session_state['test_payload'] = trip_payload(values, [])
 '''
-    app = AppTest.from_string(source)
+    app = AppTest.from_string(source, default_timeout=15 if use_business_memory else 3)
     for key, value in (initial_state or {}).items():
         app.session_state[key] = value
     return app.run()
@@ -282,3 +282,20 @@ if st.button('Unrelated rerun'):
         next(w for w in app.button if w.label=='Unrelated rerun').click().run()
         assert not app.exception
         assert next(w for w in app.selectbox if w.label=='Vehicle no.').value==vehicle
+
+
+def test_ajit_and_nitish_new_entry_restores_saved_transporter_bank_details():
+    rows = [dict(id=2, status='Verified', report_scope='Both', transporter_name='Test Transport',
+                 beneficiary_name='Test Payee', updated_at='2026-12-28', rtgs_data={}),
+            dict(id=1, status='Verified', report_scope='Both', transporter_name='Test Transport',
+                 beneficiary_name='Test Payee', updated_at='2026-12-01',
+                 rtgs_data={'BENE_ACC_NO': '000001', 'BENE_IFSC': 'TEST0000001'})]
+    for user in ('Ajit','Nitish'):
+        app = trip_app(user, rows, use_business_memory=True)
+        assert not app.exception
+        next(w for w in app.selectbox if w.label == 'Transporter name').select('Test Transport').run()
+        assert not app.exception
+        values = app.session_state['test_returned_values']
+        assert values['beneficiary_name'] == 'Test Payee'
+        assert values['beneficiary_account_number'] == '000001'
+        assert values['beneficiary_ifsc_code'] == 'TEST0000001'

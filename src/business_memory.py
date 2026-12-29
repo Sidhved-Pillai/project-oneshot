@@ -73,11 +73,55 @@ def build_business_memory(rows):
         fields = ('transporter_name', 'beneficiary_name', 'account_number', 'ifsc')
         support = {field: Counter(_key(r.get(field)) for r in records) for field in fields}
         associated = {}
+        # Keep complete, coherent bank snapshots for each exact named payee.
+        # Imports and later trips may omit payment details; blanks must not
+        # erase an earlier complete profile. Never combine unrelated payees or
+        # guess between conflicting complete accounts.
+        complete_by_beneficiary = defaultdict(dict)
+        account_matches = defaultdict(dict)
+        ifsc_matches = defaultdict(dict)
+
+        def remember_unique(mapping, lookup, pair):
+            # A None entry signals competing accounts, not a missing entry.
+            if lookup not in mapping:
+                mapping[lookup] = pair
+            elif mapping[lookup] != pair:
+                mapping[lookup] = None
         for record in ordered:
             beneficiary = _text(record.get('beneficiary_name'))
             profile = {field: (_text(record.get(field)), support[field][_key(record.get(field))]) for field in fields}
             if beneficiary:
-                associated[_key(beneficiary)] = profile
+                beneficiary_key = _key(beneficiary)
+                account = profile['account_number'][0]
+                ifsc = profile['ifsc'][0]
+                # For fallback, require matching spelling (case/space only),
+                # not a broader normalized alias that might name another payee.
+                exact_name = ' '.join(beneficiary.split()).casefold()
+                complete = complete_by_beneficiary[exact_name]
+                if account and ifsc:
+                    pair = (account, ifsc.upper())
+                    complete[pair] = profile
+                    remember_unique(account_matches[exact_name], account, pair)
+                    remember_unique(ifsc_matches[exact_name], ifsc.upper(), pair)
+                else:
+                    if account:
+                        pair = account_matches[exact_name].get(account)
+                    elif ifsc:
+                        pair = ifsc_matches[exact_name].get(ifsc.upper())
+                    else:
+                        pair = next(iter(complete)) if len(complete) == 1 else None
+                    if pair:
+                        saved = complete[pair]
+                        profile = {**profile, 'account_number': saved['account_number'], 'ifsc': saved['ifsc']}
+                associated[beneficiary_key] = profile
+            elif not profile['account_number'][0] and not profile['ifsc'][0] and len(complete_by_beneficiary) == 1 and len(associated) == 1:
+                # A fully blank imported row is not a new bank instruction.
+                # Restore an earlier named snapshot only when there is just
+                # one named payee and one complete account in history.
+                sole = next(iter(complete_by_beneficiary.values()))
+                latest_named = next(iter(associated.values()))
+                if len(sole) == 1 and latest_named['account_number'][0] and latest_named['ifsc'][0]:
+                    profile = latest_named
             transporter_profiles[key] = profile
         transporter_beneficiaries[key] = associated
     return {

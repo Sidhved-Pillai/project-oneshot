@@ -31,7 +31,7 @@ from src.pending_payments_v22 import render_pending_payments
 from src.database_recovery_store import RequestStore, database_url
 from src.app_database import app_database_engine, app_database_url, load_database_snapshot, log_database_startup_failure
 from src.trip_notes_v2 import render_trip_note_control, trip_note_styles
-from src.business_memory import build_business_memory, recall
+from src.business_memory_v4 import build_business_memory, recall
 from src.config import ROOT
 from src.entry_finance import advance_summary, diesel_expense
 from src.entry_state import (
@@ -179,7 +179,7 @@ def get_store(url, interface_version):
 
 
 @st.cache_data(show_spinner=False, max_entries=12)
-def cached_business_memory(rows):
+def cached_business_memory(rows, profile_revision=4):
     return build_business_memory(rows)  # Rebuild cached suggestions using the transporter masters.
 
 
@@ -1722,7 +1722,7 @@ normalization_rows = project_vijay_records(normalization_rows)
 st.session_state.pop("_saved_lr_receipts", None)
 if not st.session_state.get('_records_edit_request_number'):
     st.session_state.pop('_records_edited_rows', None)
-historical_business_memory = cached_business_memory(normalization_rows)
+historical_business_memory = cached_business_memory(normalization_rows, profile_revision=4)
 business_memory = historical_business_memory
 if current_user == "Ashok":
     new_ashok_profile_rows = [
@@ -1730,7 +1730,7 @@ if current_user == "Ashok":
         if clean_text(row.get("created_by")) == "Ashok"
         and unpack(row.get("dtr_data")).get("_beneficiary_profile_version") == 2
     ]
-    new_ashok_memory = cached_business_memory(new_ashok_profile_rows)
+    new_ashok_memory = cached_business_memory(new_ashok_profile_rows, profile_revision=4)
     business_memory = {
         **historical_business_memory,
         "beneficiaries": new_ashok_memory["beneficiaries"],
