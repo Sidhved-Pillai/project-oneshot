@@ -15,21 +15,32 @@ from .record_lookup import identifier_matches
 from .branch_names import canonical_branch
 from .company_catalog import ADD_NEW, NEEDS_COMPANY_REVIEW, COMPANY_REVIEW_USERS, company_choices, is_unapproved_company
 from .records_filter_url import decode_filters, encode_filters
+from .row_cache_digest import row_cache_digest
+
+
+@st.cache_data(show_spinner=False, max_entries=16, hash_funcs={list: row_cache_digest})
+def _record_filter_options(rows, saved_companies):
+    """Reuse the fixed choices when paging, sorting, or submitting the same records."""
+    vehicles = sorted({canonical_vehicle_number(r.get('vehicle_number')) for r in rows} - {''})
+    branches = ['All', *sorted({canonical_branch(r.get('branch')) for r in rows} - {''}, key=str.casefold)]
+    companies = ['All', *(name for name in company_choices(rows, saved_companies) if name and name != ADD_NEW)]
+    lr_numbers, invoice_numbers = set(), set()
+    for row in rows:
+        raw = row.get('dtr_data') or {}
+        if isinstance(raw, str):
+            raw = json.loads(raw)
+        if value := raw.get('LR No.'):
+            lr_numbers.add(str(value).strip())
+        if value := row.get('invoice_number') or raw.get('Invoice No.'):
+            invoice_numbers.add(str(value).strip())
+    return vehicles, branches, companies, lr_numbers, invoice_numbers
 
 
 def render_filters(rows, user, today, saved_companies=()):
     designed_records = user in {'Shyam', 'Sid', 'Nikhil', 'Nikhat', 'Vijay', 'Ajit', 'Nitish', 'Gopal', 'Manish', 'Ashok'}
-    def data(row):
-        raw = row.get('dtr_data') or {}
-        return json.loads(raw) if isinstance(raw, str) else raw
-    vehicles = sorted({canonical_vehicle_number(r.get('vehicle_number')) for r in rows} - {''})
-    branches = ['All', *sorted({canonical_branch(r.get('branch')) for r in rows} - {''}, key=str.casefold)]
-    companies = ['All', *(name for name in company_choices(rows, saved_companies) if name and name != ADD_NEW)]
+    vehicles, branches, companies, lr_numbers, invoice_numbers = _record_filter_options(rows, saved_companies)
     if user in COMPANY_REVIEW_USERS and any(is_unapproved_company(row) for row in rows):
         companies.append(NEEDS_COMPANY_REVIEW)
-    expenses = [r for r in rows if r.get('report_scope') == 'Expense']
-    amounts = sorted({float(value) for row in expenses for value in expense_amounts(row)})
-    expenses += [projected for row in rows if (projected := route_export_row(row)) is not None]
     defaults = dict(start=today.replace(day=1), end=today, record_type=TRIP_RECORDS,
                     branch='All', company='All', vehicle='All', placer='All', ownership='Both', amount='All', heading='All',
                     without_evidence=False, order='↓', lr_number='', invoice_number='')
@@ -92,6 +103,9 @@ def render_filters(rows, user, today, saved_companies=()):
                 placer = select(a,'Vehicle placed by',['All',*CANONICAL_VEHICLE_PLACERS],'placer')
                 ownership = select(c,'Own or outside',['Both','Own','Outside'],'ownership')
         elif kind == DIRECT_EXPENSES:
+            expenses = [r for r in rows if r.get('report_scope') == 'Expense']
+            amounts = sorted({float(value) for row in expenses for value in expense_amounts(row)})
+            expenses += [projected for row in rows if (projected := route_export_row(row)) is not None]
             if user == 'Ashok' and designed_records:
                 amount_col, heading_col = st.columns(2)
             else:
@@ -104,16 +118,13 @@ def render_filters(rows, user, today, saved_companies=()):
             a,b = st.columns(2)
         def identifier_select(column, label, field, values):
             key = widget_key(field)
-            options = ['', *sorted(({str(value).strip() for value in values if value}
-                                    | {applied[field], st.session_state[key]}) - {''}, key=str.casefold)]
+            options = ['', *sorted((values | {applied[field], st.session_state[key]}) - {''}, key=str.casefold)]
             return column.selectbox(
                 label, options, key=key,
                 format_func=lambda value: value or 'All', accept_new_options=True,
             )
-        lr_number = identifier_select(a, 'LR No.', 'lr_number',
-            [data(row).get('LR No.') for row in rows])
-        invoice_number = identifier_select(b, 'Invoice No.', 'invoice_number',
-            [row.get('invoice_number') or data(row).get('Invoice No.') for row in rows])
+        lr_number = identifier_select(a, 'LR No.', 'lr_number', lr_numbers)
+        invoice_number = identifier_select(b, 'Invoice No.', 'invoice_number', invoice_numbers)
         if designed_records:
             reset_col.form_submit_button('Reset', on_click=reset_filters, use_container_width=True)
             submitted = apply_col.form_submit_button('Apply Filters', type='primary', use_container_width=True)

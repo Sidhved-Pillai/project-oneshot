@@ -47,11 +47,19 @@ def tab_persistence_script(user=''):
     if (!wanted) return;
     if (wanted.getAttribute('aria-selected') !== 'true') {
       wanted.click();
-    } else if (remembered === 'Generate Reports' && host.__oneshotRemarksDirty) {
-      const refresh = doc.querySelector('.st-key-trip_note_report_refresh button');
-      if (refresh) {
-        host.__oneshotRemarksDirty = false;
-        refresh.click();
+    } else {
+      const opener = remembered === 'Generate Reports' ? '.st-key-report_studio_open button' :
+        ['Ledger', 'Pending Payments'].includes(remembered) ? '.st-key-ledger_open button' : null;
+      const open = opener && doc.querySelector(opener);
+      if (open && !open.dataset.openRequested) {
+        open.dataset.openRequested = 'true';
+        open.click();
+      } else if (remembered === 'Generate Reports' && !open && host.__oneshotRemarksDirty) {
+        const refresh = doc.querySelector('.st-key-trip_note_report_refresh button');
+        if (refresh) {
+          host.__oneshotRemarksDirty = false;
+          refresh.click();
+        }
       }
     }
     syncUrl();

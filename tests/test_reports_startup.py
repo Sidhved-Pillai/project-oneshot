@@ -12,6 +12,7 @@ def test_sid_reports_render_without_browser_draft_component(tmp_path, monkeypatc
     app.session_state['authenticated'] = True
     app.session_state['authenticated_user'] = 'Sid'
     app.session_state['is_special_member'] = True
+    app.query_params['oneshot_tab'] = 'Generate Reports'
     with patch('src.entry_drafts.entry_draft_bridge', side_effect=AssertionError('No entry forms for Sid')):
         app.run()
     assert not app.exception

@@ -1,6 +1,9 @@
 from io import BytesIO
+import math
 
 import pandas as pd
+from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from .invoice_display import dtr_invoice_text
@@ -41,28 +44,45 @@ def export_operational_dtr(df):
     date_columns = ["Date", "Received Date"]
     for column in date_columns:
         safe[column] = pd.to_datetime(safe[column], errors="coerce").dt.date
-    with pd.ExcelWriter(output, engine="openpyxl", date_format="DD-MM-YYYY") as writer:
-        safe.to_excel(writer, index=False, sheet_name="DTR")
-        ws = writer.book["DTR"]
-        ws.freeze_panes = "A2"
-        ws.auto_filter.ref = ws.dimensions
-        fill = PatternFill("solid", fgColor="1F4E78")
-        for cell in ws[1]:
-            cell.font = Font(color="FFFFFF", bold=True)
-            cell.fill = fill
-            cell.alignment = Alignment(horizontal="center", vertical="center")
-        text_columns = {"Vehicle No.", "LR No.", "Invoice No.", "Bill No."}
-        for index, name in enumerate(safe.columns, 1):
-            letter = get_column_letter(index)
-            lengths = [len(name)] + [len(str(value)) if value is not None else 0 for value in safe[name]]
-            ws.column_dimensions[letter].width = min(max(max(lengths, default=0) + 2, 11), 35)
-            for cell in ws[letter][1:]:
-                if name in date_columns and cell.value is not None:
-                    cell.number_format = "dd-mm-yyyy"
-                elif name == SHYAM_REMARKS:
-                    if cell.value is not None:
+    workbook = Workbook(write_only=True)
+    ws = workbook.create_sheet("DTR")
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(safe.columns))}{len(safe) + 1}"
+    fill = PatternFill("solid", fgColor="1F4E78")
+    font = Font(color="FFFFFF", bold=True)
+    header_alignment = Alignment(horizontal="center", vertical="center")
+    note_alignment = Alignment(wrap_text=True, vertical="top")
+    text_columns = {"Vehicle No.", "LR No.", "Invoice No.", "Bill No."}
+    formats = []
+    headers = []
+    for index, name in enumerate(safe.columns, 1):
+        longest = max((len(str(value)) for value in safe[name] if value is not None), default=0)
+        ws.column_dimensions[get_column_letter(index)].width = min(max(max(len(name), longest) + 2, 11), 35)
+        formats.append("dd-mm-yyyy" if name in date_columns else "@" if name in text_columns else None)
+        cell = WriteOnlyCell(ws, value=name)
+        cell.font, cell.fill, cell.alignment = font, fill, header_alignment
+        headers.append(cell)
+    ws.append(headers)
+    for values in safe.itertuples(index=False, name=None):
+        cells = []
+        for name, fmt, value in zip(safe.columns, formats, values):
+            if not pd.api.types.is_scalar(value):
+                value = str(value)
+            if pd.isna(value):
+                value = None
+            elif isinstance(value, float) and math.isinf(value):
+                value = str(value)
+            if name == SHYAM_REMARKS or (fmt and value is not None):
+                cell = WriteOnlyCell(ws, value=value)
+                if name == SHYAM_REMARKS:
+                    if value is not None:
                         cell.data_type = "s"
-                    cell.alignment = Alignment(wrap_text=True, vertical="top")
-                elif name in text_columns:
-                    cell.number_format = "@"
+                    cell.alignment = note_alignment
+                else:
+                    cell.number_format = fmt
+                cells.append(cell)
+            else:
+                cells.append(value)
+        ws.append(cells)
+    workbook.save(output)
     return output.getvalue()

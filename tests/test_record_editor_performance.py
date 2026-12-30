@@ -77,13 +77,13 @@ def confirm_record_delete(record):
 page_start, visible_rows = records_page(rows, 'November', *st.columns(3))
 ''' + ast.unparse(table)).run(timeout=20)
     assert not app.exception
-    assert len([button for button in app.button if button.label == 'Edit']) == 50
-    assert app.selectbox[0].options[-1] == 'Page 11 of 11'
+    assert len([button for button in app.button if button.label == 'Edit']) == 25
+    assert app.selectbox[0].options[-1] == 'Page 21 of 21'
     assert app.button[0].disabled
     app.button[1].click().run()
     assert not app.exception
-    assert app.button(key='edit-TEST-51')
-    app.selectbox[0].select(11).run()
+    assert app.button(key='edit-TEST-26')
+    app.selectbox[0].select(21).run()
     assert not app.exception
     assert app.button(key='delete_record_TEST-504')
     assert app.button[1].disabled

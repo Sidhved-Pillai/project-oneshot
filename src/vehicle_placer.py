@@ -2,6 +2,7 @@
 
 import re
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 
 CANONICAL_VEHICLE_PLACERS = ("Nitish Jha", "Manish Jha", "Gopal", "Shyam", "Ajit Thakur", "Ashok", "Vijay")
@@ -14,7 +15,11 @@ LEGACY_VEHICLE_PLACERS = {"ashokbhai": "Ashok", "ashok bhai": "Ashok"}
 
 
 def canonical_vehicle_placer(value):
-    original = str(value or "").strip()
+    return _canonical_name(str(value or "").strip())
+
+
+@lru_cache(maxsize=2048)
+def _canonical_name(original):
     normalized = " ".join(re.findall(r"[a-z]+", original.casefold()))
     if not normalized:
         return original

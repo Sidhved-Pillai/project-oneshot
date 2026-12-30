@@ -24,17 +24,24 @@ EXPENSE_LABELS = {'Extra Exp': 'Route / extra expenses', 'Passing Exp': 'Passing
                   'UPI': 'UPI / route expense'}
 
 
-def period_model(rows, start, end, pnl_builder):
-    active = [dict(r, dtr_data=data(r.get('dtr_data'))) for r in rows
+def period_model(rows, start, end, pnl_builder, *, include_details=True):
+    active = [r for r in rows
               if not r.get('is_archived') and r.get('status') != 'Cancelled']
     all_trips = [r for r in active if r.get('report_scope') != 'Expense']
-    trips = [r for r in all_trips if (day := date_value(r.get('trip_date'))) and start <= day <= end]
+    trips = [dict(r, dtr_data=data(r.get('dtr_data'))) for r in all_trips
+             if (day := date_value(r.get('trip_date'))) and start <= day <= end]
     expenses = link_expenses_to_trips([r for r in active if r.get('report_scope') == 'Expense'], all_trips)
     expenses = allocate_expenses_for_period(
         [{**r, 'categories': data(r.get('dtr_data')).get('categories', {})} for r in expenses], start, end)
     report = pnl_builder(trips, expenses)
     total = next((r for r in report if r.get('Branch') == 'Total'), {})
     revenue, expense, profit = (float(total.get(k) or 0) for k in ('Total Revenue', 'Expense', 'Profit'))
+    model = {'revenue': revenue, 'expense': expense, 'profit': profit,
+             'margin': profit / revenue * 100 if revenue else 0,
+             'entry_count': len(trips) + len(expenses), 'direct_count': len(expenses),
+             'report': report, 'start': start, 'end': end}
+    if not include_details:
+        return model
     revenue_rows, expense_rows = [], []
     for row in trips + expenses:
         is_expense = row.get('report_scope') == 'Expense'
@@ -69,11 +76,8 @@ def period_model(rows, start, end, pnl_builder):
         entry = entry_rows.setdefault(key, {**row, 'Revenue': 0.0, 'Amount': 0.0})
         entry['Revenue'] += row.get('Revenue', 0.0)
         entry['Amount'] += row.get('Amount', 0.0)
-    return {'entry_rows': list(entry_rows.values()), 'revenue': revenue, 'expense': expense, 'profit': profit,
-            'margin': profit / revenue * 100 if revenue else 0,
-            'revenue_rows': revenue_rows, 'expense_rows': expense_rows,
-            'entry_count': len(trips) + len(expenses), 'direct_count': len(expenses),
-            'report': report, 'start': start, 'end': end}
+    return {**model, 'entry_rows': list(entry_rows.values()),
+            'revenue_rows': revenue_rows, 'expense_rows': expense_rows}
 
 
 STYLE = '''<style>
@@ -238,7 +242,7 @@ PATHS.update({
 })
 
 
-def activity_and_lr(rows, start, end):
+def activity_and_lr(rows, start, end, *, include_outside_period=True):
     branches = {branch: Counter() for branch in BRANCHES}
     lr_rows = []
     for row in rows:
@@ -250,6 +254,8 @@ def activity_and_lr(rows, start, end):
         branch = canonical_branch(row.get('branch')) or 'Not specified'
         if start <= trip_date <= end:
             branches.setdefault(branch, Counter())[row.get('created_by') or 'Not specified'] += 1
+        elif not include_outside_period:
+            continue
         raw = data(row.get('dtr_data'))
         lr_rows.append({
             'branch': branch,
@@ -366,8 +372,8 @@ def render_pnl_dashboard(user, rows, groups, pnl_builder, review):
         if start > end:
             st.warning('Date From must be on or before Date To.')
             return
-        daily = period_model(rows,start,end,pnl_builder)
-        branches, lr_rows = activity_and_lr(rows, start, end)
+        daily = period_model(rows, start, end, pnl_builder, include_details=False)
+        branches, lr_rows = activity_and_lr(rows, start, end, include_outside_period=False)
         if daily['profit'] < 0:
             st.markdown('<style>.st-key-plcard_profit button strong{color:#c12646!important}</style>', unsafe_allow_html=True)
         suffix = 'Today' if start == end == today else start.strftime('%d %b %Y') if start == end else f'{start:%d %b %Y} – {end:%d %b %Y}'
@@ -377,7 +383,7 @@ def render_pnl_dashboard(user, rows, groups, pnl_builder, review):
                 if kind == 'profit':
                     card_label += f' · {daily["margin"]:.1f}%'
                 if st.button(f'{card_label}\n\n**{format_inr(daily[kind])}**',key='pl_open_'+kind,use_container_width=True):
-                    show_details(daily,kind,suffix)
+                    show_details(period_model(rows, start, end, pnl_builder), kind, suffix)
         branches_col, lr_col = st.columns([0.93, 1.07])
         with branches_col.container(key='pnl_branches'):
             st.markdown(f'<div class="pnl-section"><span>{icon("building")}</span><h2>Branch-wise Entry Count</h2></div>',
@@ -394,12 +400,12 @@ def render_pnl_dashboard(user, rows, groups, pnl_builder, review):
                         '<div class="pnl-lr-legend"><span>LR Received</span><span>LR Pending</span></div></div>',
                         unsafe_allow_html=True)
             summary, action = st.columns([9, 1], vertical_alignment='center')
-            summary.markdown(lr_summary([row for row in lr_rows if start <= row['date'] <= end],
-                                        'Company-wise Pending LR', limit=3), unsafe_allow_html=True)
+            summary.markdown(lr_summary(lr_rows, 'Company-wise Pending LR', limit=3), unsafe_allow_html=True)
             if action.button('→', key='pnl_open_lr', help='View LR status records'):
                 for field in ('branch', 'company', 'from', 'to', 'status'):
                     st.session_state.pop(f'pnl_lr_{field}', None)
-                show_lr(lr_rows, start, end)
+                _, all_lr_rows = activity_and_lr(rows, start, end)
+                show_lr(all_lr_rows, start, end)
         if user == 'Sid':
             copies = [r for group in groups for r in group['duplicates']]
             oldest = min((date_value(r.get('trip_date')) for r in copies if date_value(r.get('trip_date'))),default=None)

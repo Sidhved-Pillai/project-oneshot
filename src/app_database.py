@@ -56,8 +56,11 @@ def load_database_snapshot(get_store, url, version, *, include_payments, include
     for attempt in range(3):
         try:
             store = get_store(url, version)
-            snapshot = store.dashboard_snapshot(include_payments=include_payments, include_logs=include_logs)
-            companies = store.custom_company_names()
+            if hasattr(store, 'app_snapshot'):
+                snapshot, companies = store.app_snapshot(include_payments=include_payments, include_logs=include_logs)
+            else:
+                snapshot = store.dashboard_snapshot(include_payments=include_payments, include_logs=include_logs)
+                companies = store.custom_company_names()
             return store, snapshot, companies
         except (OperationalError, TimeoutError) as exc:
             if isinstance(exc, OperationalError):

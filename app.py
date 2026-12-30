@@ -27,9 +27,9 @@ from src.access_control import PRIVATE_RECORD_USERS, FULL_DELETE_USERS, SELF_DEL
 from src.ai_intake_v8 import extract_intake, merge_same_trip_intake_rows, should_autofill_field
 from src.case_jar import bisleri_invoice_candidates, bisleri_invoice_quantities, case_jar_totals, is_bisleri_invoice
 from src.invoice_recovery_v4 import PRIORITY_FIELDS, scan_context, recover_entry_fields
-from src.pending_payments_v22 import render_pending_payments
-from src.database_recovery_store_v2 import RequestStore, database_url
-from src.app_database import app_database_engine, app_database_url, load_database_snapshot, log_database_startup_failure
+from src.pending_payments_v23 import render_pending_payments
+from src.database_recovery_store_v3 import RequestStore, database_url
+from src.app_database_v2 import app_database_engine, app_database_url, load_database_snapshot, log_database_startup_failure
 from src.trip_notes_v2 import render_trip_note_control, trip_note_styles
 from src.business_memory_v4 import build_business_memory, recall
 from src.config import ROOT
@@ -52,9 +52,9 @@ from src.route_expense_export import direct_expense_download_records
 from src.record_integrity import can_edit_record, expense_summary
 from src.record_lookup import outside_date_identifier_matches
 from src.entry_date_confirmation import entry_date_requires_confirmation
-from src.trip_dtr_report_v4 import DTR_REVIEW_COLUMNS, SHYAM_REMARKS, edited_dtr_frame, export_operational_dtr
+from src.trip_dtr_report_v5 import DTR_REVIEW_COLUMNS, SHYAM_REMARKS, edited_dtr_frame, export_operational_dtr
 from src.rtgs_report_v3 import RTGS_REVIEW_COLUMNS, export_rtgs, normalize_rtgs_records
-from src.text_normalization_v2 import canonical_company, canonical_location, canonical_ownership, canonical_vehicle_capacity, plain_remark
+from src.text_normalization_v3 import canonical_company, canonical_location, canonical_ownership, canonical_vehicle_capacity, plain_remark
 from src.transporter_profiles import VIJAY_FREIGHT_RATES, VIJAY_TRANSPORTER_PROFILES, canonical_transporter_name, resolve_vijay_vehicle_number, vijay_transporter_for_vehicle, vijay_transporter_freight, vijay_transporter_profile
 from src.vijay_locations import canonical_vijay_location
 from src.vijay_freight import (DEPOTS, apply_revenue_suggestion, freight_amount, freight_master, master_customer, normalize_origin,
@@ -71,7 +71,7 @@ from src.pnl_excel import export_pnl_rows
 from src.historical_dtr_batch import is_historical_dtr_import
 from src.payment_access_v2 import PENDING_PAYMENT_USERS
 from src.sid_dashboard import switch_to_reports
-from src.pnl_dashboard_v3 import render_pnl_dashboard as render_dashboard
+from src.pnl_dashboard_v4 import render_pnl_dashboard as render_dashboard
 from src.dashboard_duplicate_review_v3 import review_duplicates
 from src.audit_ui import render_logs
 from src.diesel_inputs import update_diesel
@@ -100,7 +100,7 @@ from src.member_sessions_v2 import signing_key, restore_member_session
 from src.member_session_store import get_member_session_store
 from src.member_session_ui_v2 import TOKEN_KEY, end_member_session, install_member_session_guard, session_database_unavailable
 from src.branch_names import canonical_branch as normalized_branch_name
-from src.batched_records_v11 import render_filters, filter_identifiers
+from src.batched_records_v12 import render_filters, filter_identifiers
 from src.operational_dates_v2 import OPERATIONS_START
 from src.access_control_v2 import LIMITED_RECORD_BRANCH
 from src.entry_duplicate_ui_v2 import REVIEW_KEY, review_entry_duplicates
@@ -109,7 +109,7 @@ from src.vijay_workbook_ui import render_workbook
 from src.vijay_finance import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers
 from src.records_filter_url import encode_filters
 from src.records_refresh import replace_saved_record
-from src.tab_persistence_v3 import tab_persistence_script
+from src.tab_persistence_v4 import tab_persistence_script
 from src.record_form_v6 import record_form
 from src.dialog_browser_v4 import explicit_close_script, saved_record_script, close_edited_record_script
 
@@ -123,7 +123,7 @@ st.markdown(
 )
 hide_manage_app()
 route_to_install_page()
-STORE_INTERFACE_VERSION = 52
+STORE_INTERFACE_VERSION = 53
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
 NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]
@@ -196,7 +196,7 @@ def cached_expenses_excel(rows):
     return export_records_excel(rows, direct_expenses=True)
 
 
-@st.cache_data(show_spinner=False, max_entries=12)
+@st.cache_data(show_spinner=False, max_entries=12, hash_funcs={pd.DataFrame: row_cache_digest})
 def cached_dtr_excel(frame):
     # Layout revision 4: include Shyam’s report remarks when present.
     return export_operational_dtr(frame)
@@ -247,7 +247,7 @@ def cached_report_dtr_frame(ordered_trips, known_companies, known_locations):
     return frame
 
 
-@st.cache_data(show_spinner=False, max_entries=12)
+@st.cache_data(show_spinner=False, max_entries=12, hash_funcs={pd.DataFrame: row_cache_digest})
 def cached_rtgs_excel(frame, report_date):
     # Export revision 2: preserve one bank row per selected payment/trip.
     return export_rtgs(frame, report_date)
@@ -288,14 +288,13 @@ def dtr_cell_value(value):
 
 
 def changed_dtr_rows(original, edited):
-    changed = []
-    for index in range(min(len(original), len(edited))):
-        if any(
-            dtr_cell_value(original.iloc[index].get(column)) != dtr_cell_value(edited.iloc[index].get(column))
-            for column in original.columns
-        ):
-            changed.append(index)
-    return changed
+    edited = edited.reindex(columns=original.columns)
+    return [
+        index for index, (before, after) in enumerate(zip(
+            original.itertuples(index=False, name=None), edited.itertuples(index=False, name=None)
+        ))
+        if any(dtr_cell_value(left) != dtr_cell_value(right) for left, right in zip(before, after))
+    ]
 
 
 def dtr_record_update_values(saved_row, edited_row):
@@ -653,6 +652,11 @@ def require_authentication():
 
 
 def as_date(value):
+    if value is not pd.NaT:
+        if isinstance(value, dt.datetime):
+            return value.date()
+        if isinstance(value, dt.date):
+            return value
     parsed = pd.to_datetime(value, errors="coerce")
     return parsed.date() if not pd.isna(parsed) else dt.date.today()
 
@@ -1735,7 +1739,10 @@ normalization_rows = project_vijay_records(normalization_rows)
 st.session_state.pop("_saved_lr_receipts", None)
 if not st.session_state.get('_records_edit_request_number'):
     st.session_state.pop('_records_edited_rows', None)
-historical_business_memory = cached_business_memory(normalization_rows, profile_revision=4)
+historical_business_memory = (
+    {} if current_user in {"Sid", "Vinod", "Nikhat"}
+    else cached_business_memory(normalization_rows, profile_revision=4)
+)
 business_memory = historical_business_memory
 if current_user == "Ashok":
     new_ashok_profile_rows = [
@@ -2650,16 +2657,30 @@ def render_invoice_receipt(request_number, key, saved_received, status_slot):
     )
 
 
+@st.fragment
+def render_dashboard_tab():
+    rows = normalization_rows
+    ctx = get_script_run_ctx()
+    if ctx and ctx.fragment_ids_this_run:
+        try:
+            fresh_rows, _, _, _ = store.dashboard_snapshot(include_payments=False)
+        except SQLAlchemyError:
+            st.warning("The dashboard could not refresh. Showing the last loaded records.")
+        else:
+            rows = project_vijay_records(fresh_rows)
+    if notice := st.session_state.pop('dashboard_duplicate_notice', None):
+        st.success(notice)
+    groups = duplicate_records(rows, include_originals=True) if current_user == 'Sid' else []
+    render_dashboard(current_user, rows, groups, pnl_reporting.branch_pnl_summary,
+                     lambda groups: review_duplicates(current_user, groups, store, duplicate_records))
+
+
 if current_user in {'Sid', 'Vinod', 'Nikhil'}:
     with dashboard_tab:
-        if notice := st.session_state.pop('dashboard_duplicate_notice', None):
-            st.success(notice)
-        render_dashboard(current_user, normalization_rows, duplicate_records(normalization_rows, include_originals=True) if current_user == 'Sid' else [],
-                         pnl_reporting.branch_pnl_summary,
-                         lambda groups: review_duplicates(current_user, groups, store, duplicate_records))
+        render_dashboard_tab()
 
 def records_page(rows, scope, page_control, previous_control, next_control):
-    page_size = 50
+    page_size = 25
     page_count = (len(rows) + page_size - 1) // page_size
     if page_count <= 1:
         return 0, rows
@@ -2741,7 +2762,10 @@ def render_records():
             company_filter = applied_filters['company']
             placed_by_filter = applied_filters['placer'] if record_type == TRIP_RECORDS else 'All'
             ownership_filter = applied_filters['ownership'] if record_type == TRIP_RECORDS else 'Both'
-            identifier_rows = filter_identifiers(scoped_rows, applied_filters)
+            identifier_rows = (
+                filter_identifiers(scoped_rows, applied_filters)
+                if applied_filters.get('lr_number') or applied_filters.get('invoice_number') else scoped_rows
+            )
             type_rows = filter_record_type(identifier_rows, record_type)
             if record_type == DIRECT_EXPENSES:
                 type_rows = filter_direct_expenses(type_rows,
@@ -2848,6 +2872,7 @@ def render_records():
                     f"Direct-Expenses-{filter_from}-{filter_to}.xlsx",
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     key="download_filtered_direct_expenses",
+                    on_click="ignore",
                 )
                 trip_route_count = sum(bool(row.get('_trip_route_expense')) for row in expense_export_rows)
                 if trip_route_count:
@@ -2863,6 +2888,7 @@ def render_records():
                     f"{current_user}-Records-{filter_from}-{filter_to}.xlsx",
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     key=f"download_{current_user.casefold()}_filtered_records",
+                    on_click="ignore",
                 )
             page_scope = (current_user, applied_filters, without_invoice_evidence, sort_arrow)
             page_start, visible_rows = records_page(rows, page_scope, page_control, page_prev, page_next)
@@ -2983,21 +3009,48 @@ def render_records():
 with records_tab:
     render_records()
 
+@st.fragment
+def render_ledger_tab(defer_results=False):
+    if defer_results and not st.session_state.get('_ledger_opened'):
+        st.html('<style>.st-key-ledger_open{display:none!important}</style>')
+        slot = st.empty()
+        with slot.container():
+            st.caption('Loading Ledger…')
+            with st.container(key='ledger_open'):
+                opened = st.button('Load ledger', key='ledger_open_button')
+        if not opened:
+            return
+        slot.empty()
+    st.session_state['_ledger_opened'] = True
+    if notice := st.session_state.pop('pending_payment_notice', None):
+        st.success(notice)
+    with st.container(key='pending_payments_surface'):
+        render_pending_payments(current_user, normalization_rows, balance_requests, upi_requests, store)
+
+
 if current_user in PENDING_PAYMENT_USERS:
     with pending_tab:
-        if notice := st.session_state.pop('pending_payment_notice', None):
-            st.success(notice)
-        with st.container(key='pending_payments_surface'):
-            render_pending_payments(current_user, normalization_rows, balance_requests, upi_requests, store)
+        render_ledger_tab(defer_results=remembered_tab(tab_names) not in {'Ledger', 'Pending Payments'})
 
 @st.fragment
-def render_generate_reports():
+def render_generate_reports(defer_results=False):
     def workbook_record(row):
         return row.get("created_by") == "Vijay" and bool(unpack(row.get("dtr_data")).get("_vijay_workbook"))
 
     if not can_generate_reports:
         st.warning("Generate Reports is not available for your account.")
         return
+    if defer_results and not st.session_state.get('_report_studio_opened'):
+        st.html('<style>.st-key-report_studio_open{display:none!important}</style>')
+        slot = st.empty()
+        with slot.container():
+            st.caption('Loading reports…')
+            with st.container(key='report_studio_open'):
+                opened = st.button('Load reports', key='report_studio_open_button')
+        if not opened:
+            return
+        slot.empty()
+    st.session_state['_report_studio_opened'] = True
     with st.container(key='report_studio'):
         if current_user == 'Shyam':
             st.markdown('<style>.st-key-trip_note_report_refresh{display:none!important}</style>',
@@ -3034,18 +3087,17 @@ def render_generate_reports():
             row for row in report_rows if start <= as_date(row.get("trip_date")) <= end
         ]
         trips = [row for row in selected_rows if row.get("report_scope") != "Expense"]
-        all_report_trips = [row for row in report_rows if row.get("report_scope") != "Expense"]
         if report_type == "P&L":
             if pnl_ownership_filter != "Vehicle No. Wise":
                 trips = [row for row in trips if ownership_matches(row.get("ownership_type"), pnl_ownership_filter)]
             if pnl_vehicle_filter != "All":
                 trips = [row for row in trips if canonical_vehicle_number(row.get("vehicle_number")) == pnl_vehicle_filter]
-        expenses = link_expenses_to_trips([
-            row for row in (report_rows if report_type == "P&L" else selected_rows)
-            if row.get("report_scope") == "Expense"
-        ], all_report_trips)
         months = {}
         if report_type == "P&L":
+            expenses = link_expenses_to_trips(
+                [row for row in report_rows if row.get("report_scope") == "Expense"],
+                [row for row in report_rows if row.get("report_scope") != "Expense"],
+            )
             if pnl_ownership_filter == "Both" and pnl_vehicle_filter == "All":
                 months = historical_months(secret("PNL_MONTHLY_ACTUALS"), start, end)
             if pnl_ownership_filter in {"Own", "Outside"}:
@@ -3105,13 +3157,12 @@ def render_generate_reports():
                     "report_dtr_grid", repr([row.get("request_number") for row in ordered_trips]),
                 ), height=0)
                 edited_frame = edited_dtr_frame(edited_display_frame)
-                changed_indices = changed_dtr_rows(frame, edited_frame)
-                invalid_date_rows = [
-                    index + 1 for index in changed_indices
-                    if (parse_month_date(edited_frame.iloc[index].get("Date"), ordered_trips[index].get("trip_date"))
-                        if current_user == "Ashok" else parse_dtr_date(edited_frame.iloc[index].get("Date"))) is None
-                ]
                 if current_user == "Ashok":
+                    changed_indices = changed_dtr_rows(frame, edited_frame)
+                    invalid_date_rows = [
+                        index + 1 for index in changed_indices
+                        if parse_month_date(edited_frame.iloc[index].get("Date"), ordered_trips[index].get("trip_date")) is None
+                    ]
                     if st.session_state.pop("ashok_dtr_saved_notice", None):
                         st.success("DTR changes were saved to Records.", icon="✅")
                     if invalid_date_rows:
@@ -3278,7 +3329,9 @@ with reports_tab:
     st.session_state['_report_source'] = (normalization_rows, balance_requests, upi_requests)
     st.session_state['_report_snapshot_has_payments'] = current_user in BALANCE_PAYMENT_USERS or current_user in SPECIAL_MEMBERS
     st.session_state['_report_refresh_metadata'] = True
-    render_generate_reports()
+    render_generate_reports(defer_results=(
+        not st.session_state.get('report_apply_requested') and remembered_tab(tab_names) != 'Generate Reports'
+    ))
 
 with logs_tab:
     if not is_special_member:

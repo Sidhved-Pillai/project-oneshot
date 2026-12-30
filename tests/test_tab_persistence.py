@@ -13,13 +13,17 @@ def test_top_level_tab_survives_streamlit_url_updates_and_remounts():
     script = tab_persistence_script('Sid').removeprefix('<script>').removesuffix('</script>')
     harness = '''
 const assert = require('node:assert/strict');
-let list, selected, observe, dirty, refreshes=0, frameId=0;
+let list, selected, observe, dirty, refreshes=0, frameId=0, reportOpens=0, ledgerOpens=0;
 const frames = new Map(), storage = new Map(), listeners = {};
 const refresh = {click(){refreshes++}};
+const reportOpener = {dataset:{},click(){reportOpens++}};
+const ledgerOpener = {dataset:{},click(){ledgerOpens++}};
 const doc = {body:{}, querySelector(selector){
     if (selector.includes('tab-list')) return list;
     if (selector === '[data-oneshot-expense-snapshot-dirty]') return dirty;
     if (selector === '.st-key-refresh_expense_snapshot button') return refresh;
+    if (selector === '.st-key-report_studio_open button') return reportOpener;
+    if (selector === '.st-key-ledger_open button') return ledgerOpener;
     return null;
   },
   addEventListener(name, handler){listeners[name]=handler}};
@@ -77,6 +81,7 @@ selected='Dashboard';
 observe();
 frame();
 assert.equal(selected,'Ledger');
+assert.equal(ledgerOpens,1);
 
 listeners.keydown({target:{closest:()=>list.querySelector()},key:'ArrowRight'});
 selected='Generate Reports';
@@ -84,6 +89,8 @@ observe();
 frame();
 assert.equal(selected,'Generate Reports');
 assert.equal(storage.get('oneshot_tab:Sid'),'Generate Reports');
+frame();
+assert.equal(reportOpens,1);
 list.querySelectorAll()[4].click();
 frame();
 dirty = {dataset:{}};
@@ -93,6 +100,7 @@ assert.equal(refreshes,0);
 list.querySelectorAll()[3].click();
 frame();
 assert.equal(refreshes,1);
+assert.equal(reportOpens,1);
 observe();
 frame();
 assert.equal(refreshes,1);

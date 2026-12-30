@@ -2,10 +2,16 @@
 import json
 import re
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 
 def saint_gobain_brand(value):
-    words = re.findall(r'[a-z]+', str(value or '').casefold())
+    return _brand_from_text(str(value or '').casefold())
+
+
+@lru_cache(maxsize=8192)
+def _brand_from_text(text):
+    words = re.findall(r'[a-z]+', text)
     compact = ''.join(words)
     saint = ('sg' in words or 'saintgobain' in compact or ('saint' in compact and 'gob' in compact)
              or SequenceMatcher(None, ' '.join(words[:2]), 'saint gobain').ratio() >= .78)

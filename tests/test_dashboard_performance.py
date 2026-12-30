@@ -28,6 +28,12 @@ def test_consolidated_snapshot_matches_existing_reads_and_is_fresh(tmp_path):
     assert rows[0]['revenue'] == 1234
     assert balances[number]['amount'] == 200 and upi[number]['amount'] == 100
     assert 'source_image' not in rows[0]
+    queries.clear()
+    connections.clear()
+    snapshot, companies = store.app_snapshot(include_payments=True, include_logs=True)
+    assert snapshot == (rows, balances, upi, logs)
+    assert companies == []
+    assert len(queries) == 4 and len(connections) == 1
 
 
 def test_users_without_payment_controls_skip_payment_queries(tmp_path):

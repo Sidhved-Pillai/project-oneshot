@@ -10,7 +10,7 @@ from tests.test_report_filters import run
 def report_source(db_path, user='Sid'):
     tree=ast.parse(Path('app.py').read_text())
     modules={'src.expense_linking','src.invoice_display','src.number_format','src.expense_periods',
-        'src.trip_dtr_report_v4','src.rtgs_report_v3','src.historical_dtr_batch','src.text_normalization_v2','src.transporter_profiles',
+        'src.trip_dtr_report_v5','src.rtgs_report_v3','src.historical_dtr_batch','src.text_normalization_v3','src.transporter_profiles',
         'src.vehicle_normalization','src.vehicle_placer','src.current_pnl_report_v10','src.report_filters_v6','src.report_status','src.report_filters','src.report_grid_v2','src.report_design','src.report_status',
         'src.billtee_payments','src.upi_payments','src.balance_reconciliation','src.balance_payments',
         'src.row_cache_digest','src.report_scroll','src.dtr_dates','src.ashok_dates','src.vijay_finance','src.historical_pnl','src.pnl_excel'}

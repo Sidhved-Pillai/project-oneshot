@@ -3,6 +3,7 @@ import json
 import math
 import os
 import uuid
+from contextlib import nullcontext
 from zoneinfo import ZoneInfo
 from pathlib import Path
 
@@ -608,9 +609,9 @@ class RequestStore(SettlementStore):
             ).mappings().first()
         return dict(row) if row else None
 
-    def custom_company_names(self):
+    def custom_company_names(self, *, _conn=None):
         """Keep explicitly added companies available even after their trips are archived."""
-        with self.engine.connect() as conn:
+        with (self.engine.connect() if _conn is None else nullcontext(_conn)) as conn:
             rows = conn.execute(select(requests.c.company_name, requests.c.dtr_data).where(
                 requests.c.dtr_data.contains('"_custom_company_name"')
             )).mappings()
@@ -1370,10 +1371,10 @@ class RequestStore(SettlementStore):
         with self.engine.connect() as conn:
             return [dict(row) for row in conn.execute(query).mappings()]
 
-    def dashboard_snapshot(self, include_payments=True, include_logs=False):
+    def dashboard_snapshot(self, include_payments=True, include_logs=False, *, _conn=None):
         """Fresh dashboard data using one connection, without time-based caching."""
         balances, upi, logs = {}, {}, []
-        with self.engine.connect() as conn:
+        with (self.engine.connect() if _conn is None else nullcontext(_conn)) as conn:
             # Keep the row set fresh on every read, but transfer unchanged
             # PostgreSQL trip metadata only once for this shared store.
             if not hasattr(self, '_trip_snapshot'):
@@ -1402,6 +1403,15 @@ class RequestStore(SettlementStore):
             if include_payments:
                 balances=annotate_queues(balances,settlements)
         return rows, balances, upi, logs
+
+    def app_snapshot(self, *, include_payments, include_logs):
+        """Load the app's snapshot and company catalog using one pool checkout."""
+        with self.engine.connect() as conn:
+            snapshot = self.dashboard_snapshot(
+                include_payments=include_payments, include_logs=include_logs, _conn=conn,
+            )
+            companies = self.custom_company_names(_conn=conn)
+        return snapshot, companies
 
     def repair_company_brands(self):
         """Normalize identifiable legacy business names, with reversible audit snapshots."""

@@ -1,5 +1,6 @@
 import re
 from difflib import SequenceMatcher
+from functools import lru_cache
 from .company_brands import saint_gobain_brand
 
 
@@ -10,6 +11,7 @@ COMMON_PLACES = (
 )
 
 
+@lru_cache(maxsize=8192)
 def _comparison(value):
     return " ".join(re.findall(r"[a-z0-9]+", str(value or "").casefold()))
 
@@ -18,12 +20,26 @@ def _closest(value, candidates, threshold=0.84):
     source = _comparison(value)
     if not source:
         return ""
-    usable = [str(candidate).strip() for candidate in candidates if str(candidate or "").strip()]
-    exact = next((candidate for candidate in usable if _comparison(candidate) == source), None)
-    if exact:
-        return exact
-    scored = [(SequenceMatcher(None, source, _comparison(candidate)).ratio(), candidate) for candidate in usable]
-    score, candidate = max(scored, default=(0, ""))
+    usable = tuple(filter(None, (str(candidate or "").strip() for candidate in candidates)))
+    return _closest_normalized(source, usable, threshold)
+
+
+@lru_cache(maxsize=32)
+def _candidate_index(candidates):
+    normalized = tuple((_comparison(candidate), candidate) for candidate in candidates)
+    exact = {}
+    for key, candidate in normalized:
+        exact.setdefault(key, candidate)
+    return exact, normalized
+
+
+@lru_cache(maxsize=4096)
+def _closest_normalized(source, candidates, threshold):
+    exact, normalized = _candidate_index(candidates)
+    if source in exact:
+        return exact[source]
+    score, candidate = max(((SequenceMatcher(None, source, key).ratio(), name)
+                            for key, name in normalized), default=(0, ""))
     return candidate if score >= threshold else ""
 
 

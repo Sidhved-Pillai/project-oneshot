@@ -8,7 +8,7 @@ import datetime as dt
 from difflib import SequenceMatcher
 from decimal import Decimal
 from collections import defaultdict
-from functools import cache
+from functools import cache, lru_cache
 from time import monotonic
 
 import pandas as pd
@@ -33,6 +33,12 @@ def transporter_key(name):
 
 def ledger_transporter_key(name):
     return transporter_key(canonical_transporter_name(name))
+
+
+@lru_cache(maxsize=32768)
+def _similar_transporter_names(left, right, threshold):
+    matcher = SequenceMatcher(None, left, right)
+    return matcher.quick_ratio() >= threshold and matcher.ratio() >= threshold
 
 
 _EXACT_TRANSPORTER_KEYS = {
@@ -142,8 +148,7 @@ def payment_groups(trips, kind, requests, profiles, *, consolidate_aliases=False
                 threshold = .94
             else:
                 continue
-            matcher = SequenceMatcher(None, key, other)
-            if matcher.quick_ratio() >= threshold and matcher.ratio() >= threshold:
+            if _similar_transporter_names(key, other, threshold):
                 matches.append((known, known_accounts))
         if len(matches) == 1:
             known, known_accounts = matches[0]
