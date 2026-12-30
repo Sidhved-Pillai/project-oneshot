@@ -21,7 +21,7 @@ FIELDS = (
     'LR Number', 'Beneficiary Name', 'Account Number', 'IFSC Code', 'Transporter Name',
     'Vehicle Placed By', 'Customer Name', 'Diesel Pump Name', 'Card Name', 'Cardholders Name',
     'Remarks', 'Repair Reason', 'Case', 'Jar', 'Expense Heading',
-    'Insurance Period Start', 'Insurance Period End', 'Vehicle Tax Period Start',
+    'Document ID', 'Insurance Period Start', 'Insurance Period End', 'Vehicle Tax Period Start',
     'Vehicle Tax Period End', *(name for name in NUMBERS if name != 'Revenue Freight'),
 )
 
@@ -37,6 +37,7 @@ HEADERS.update({
     'dieselamount': 'Diesel', 'deiselamount': 'Diesel', 'diesalamount': 'Diesel',
     'toll': 'Toll Expense', 'revenuefrieght': 'Revenue Freight',
     'vehicalno': 'Vehicle Number', 'vehicelno': 'Vehicle Number',
+    'killbilldocumentid': 'Document ID', 'freightcharge': 'Revenue Freight', 'vehicletype': 'Vehicle Capacity',
     'unloadingcharges': 'Unloading Expense', 'unloadingexpence': 'Unloading Expense',
     'repairmaintenance': 'Repairs & Maintenance', 'repairmaintaence': 'Repairs & Maintenance', 'repairsmaintence': 'Repairs & Maintenance', 'repairsmaintenence': 'Repairs & Maintenance',
 })
@@ -150,7 +151,7 @@ def amount(value):
 
 
 def date_value(value):
-    for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%d-%m-%Y'):
+    for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%d-%m-%Y', '%d-%b-%y', '%d-%b-%Y'):
         try:
             return dt.datetime.strptime(value, fmt).date()
         except ValueError:
@@ -223,6 +224,7 @@ def prepare_row(row):
         'unloading_expense': values['Unloading Expense'], 'trip_upload': bool(row.get('trip_upload')),
         'repair_reason': cells.get('Repair Reason', ''), 'diesel_pump_name': cells.get('Diesel Pump Name', ''),
         'card_name': cells.get('Card Name', ''), 'cardholders_name': cells.get('Cardholders Name', ''),
+        'document_id': cells.get('Document ID', ''),
         'remarks': cells.get('Remarks', ''), 'cases': values.get('Case', cells.get('Case', '')), 'jars': values.get('Jar', cells.get('Jar', '')),
         **{f'{name}_period': value for name, value in periods.items()}, 'is_expense': is_expense,
     }

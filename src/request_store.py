@@ -469,6 +469,25 @@ class RequestStore(SettlementStore):
                             requests.c.is_archived.is_(False), requests.c.status != "Cancelled",
                         )).mappings()
                         check_duplicate_trips(records, existing)
+                    # Validate archive reference reuse under the same publish lock.
+                    from .killbill_link import DOCUMENT, LINK_STATUS, mark_link_received, reject_previously_used, relevant
+                    if any(relevant(row) for row in records):
+                        # Never mutate the client-side preview/retry payload.
+                        records = [{**record, "dtr_data": dict(record["dtr_data"])} if isinstance(record.get("dtr_data"), dict) else dict(record) for record in records]
+                        seen = set()
+                        saved_links = conn.execute(select(requests.c.dtr_data).where(
+                            requests.c.created_by == owner, requests.c.is_archived.is_(False),
+                            requests.c.status != "Cancelled",
+                            requests.c.dtr_data.contains(DOCUMENT),
+                        )).scalars()
+                        for raw in saved_links:
+                            data = json.loads(raw or "{}")
+                            if data.get(LINK_STATUS) == "linked" and data.get(DOCUMENT):
+                                seen.add(data[DOCUMENT])
+                        reject_previously_used(records, seen)
+                        for record in records:
+                            if relevant(record):
+                                mark_link_received(record)
                     self._create_workbook_records(conn, records)
         except IntegrityError:
             if expected is None:

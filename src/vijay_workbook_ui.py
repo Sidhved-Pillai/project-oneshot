@@ -12,6 +12,7 @@ from .report_design import REPORT_TABLE_CSS, pnl_table_html
 from .entry_duplicates import EntryDuplicateReview
 from .entry_duplicate_ui import REVIEW_KEY, review_entry_duplicates
 from .vijay_workbook import FIELDS, TRIP_UPLOAD_COLUMNS, prepare_upload_records, read_workbook
+from .killbill_link import resolve_links, relevant, needs_attention, LINK_STATUS, LINK_REASON
 
 
 LOGGER = logging.getLogger(__name__)
@@ -111,6 +112,8 @@ def render_workbook(store, owner, make_payload):
                     error = f'{row["source"]} · {exc}'
                     prepared.clear()
                     break
+            if not error:
+                resolve_links(prepared)
             st.session_state['vijay_prepared_workbook'] = (version, prepared, error)
         else:
             _, prepared, error = cached
@@ -145,6 +148,19 @@ def render_workbook(store, owner, make_payload):
             frame = pd.DataFrame([row['cells'] for row in rows], columns=list(columns)).fillna('')
             if trip_upload:
                 frame = frame.rename(columns=TRIP_UPLOAD_COLUMNS)
+            trip_records = [record for record in prepared if relevant(record)]
+            if trip_upload and len(trip_records) == len(frame):
+                ids = [row["cells"].get("Document ID", "") for row in rows]
+                frame["Document ID"] = ids
+                frame["Invoice Evidence"] = ["Needs Attention" if needs_attention(record) else "Matched"
+                                             for record in trip_records]
+                attention = sum(needs_attention(record) for record in trip_records)
+                st.caption(f"{len(trip_records)-attention:,} invoices matched · {attention:,} need attention")
+                if attention:
+                    st.warning("Needs Attention rows can still be saved. Use Match LR for missing or conflicting invoices.")
+                    if st.button("Retry invoice matching", key="retry_killbill_matches"):
+                        st.session_state.pop("vijay_prepared_workbook", None)
+                        st.rerun()
             st.html(f'<style>{REPORT_TABLE_CSS}</style>{pnl_table_html(frame, "Workbook preview")}')
 
         if error:

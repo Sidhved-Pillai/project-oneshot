@@ -105,7 +105,9 @@ from src.operational_dates_v2 import OPERATIONS_START
 from src.access_control_v2 import LIMITED_RECORD_BRANCH
 from src.entry_duplicate_ui_v2 import REVIEW_KEY, review_entry_duplicates
 from src.entry_duplicates import EntryDuplicateReview, matching_entry_groups
-from src.vijay_workbook_ui import render_workbook
+from src.vijay_workbook_ui_v3 import render_workbook
+from src.killbill_link import DOCUMENT, LINK_REASON, needs_attention, lazy_evidence
+from src.invoice_archive import ArchiveError
 from src.vijay_finance import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers
 from src.records_filter_url import encode_filters
 from src.records_refresh import replace_saved_record
@@ -124,7 +126,7 @@ st.markdown(
 )
 hide_manage_app()
 route_to_install_page()
-STORE_INTERFACE_VERSION = 53
+STORE_INTERFACE_VERSION = 54
 PAYMENT_FIELDS = {"UPI": "upi", "Diesel": "diesel_advance", "Cash": "cash_advance", "RTGS": "rtgs_advance"}
 STANDARD_DIRECT_EXPENSE_COLUMNS = [name for name in DIRECT_EXPENSE_COLUMNS if name != "Route expense"]
 NIKHAT_DIRECT_EXPENSE_COLUMNS = [*STANDARD_DIRECT_EXPENSE_COLUMNS, "Debit"]
@@ -1152,6 +1154,8 @@ def vijay_workbook_payload(values):
     payload.update(created_by="Vijay", payment=values["payment"])
     dtr = payload["dtr_data"]
     dtr["_vijay_workbook"] = True
+    if not is_expense and (values.get("document_id") or values.get("trip_upload")):
+        dtr[DOCUMENT] = values.get("document_id", "")
     if values.get("trip_upload"):
         payload["rtgs_data"] = {}
         dtr["_vijay_trip_upload"] = True
@@ -1919,9 +1923,17 @@ def view_record(row):
         locked_columns.append("Profit / Loss")
     if raw.get("_lr_match_extra"):
         render_additional_lr_invoices(request_number)
+    def load_record_evidence():
+        try:
+            return lazy_evidence(row, store.get_evidence(request_number))
+        except ArchiveError:
+            st.warning("Archived invoice could not be loaded. Try again or use Match LR.")
+            return None
+    if needs_attention(row, raw):
+        st.warning("Needs Attention — " + raw.get(LINK_REASON, "Invoice evidence is missing."))
     edited_item, replacement_evidence, save_clicked = record_form(
         display, {}, request_number, locked_columns, BRANCHES,
-        load_evidence=lambda: store.get_evidence(request_number), can_edit=editable,
+        load_evidence=load_record_evidence, can_edit=editable,
         companies=company_choices(normalization_rows, CUSTOM_COMPANIES), drivers=KNOWN_DRIVERS,
         review_company=is_unresolved_saint_gobain(row))
     replace_evidence_key = f"replace_record_evidence_{request_number}"
@@ -2974,6 +2986,8 @@ def render_records():
                         columns[3].write(canonical_branch(record.get("branch")) or "—")
                         columns[4].write(canonical_vehicle_number(record.get("vehicle_number")) or "—")
                         columns[5].write(canonical_vehicle_placer(raw.get("Veh Placed by")) or "—")
+                    if current_user == "Vijay" and needs_attention(record, raw):
+                        columns[6 if shyam_layout else 1].caption("⚠ Needs Attention")
                     is_expense_record = clean_text(record.get("report_scope")).casefold() == "expense"
                     displayed_value = record.get("amount") if is_expense_record else record.get("revenue")
                     if shyam_layout:
