@@ -16,7 +16,7 @@ def test_vijay_bulk_import_and_pending_matching_are_removed():
     assert "'Download Excel'" in source
 
 
-def test_vijay_new_entry_opens_the_excel_uploader(tmp_path, monkeypatch):
+def test_vijay_new_entry_opens_invoice_upload_and_preserves_workbook_upload(tmp_path, monkeypatch):
     from streamlit.testing.v1 import AppTest
 
     monkeypatch.setenv('DATABASE_URL', f"sqlite:///{tmp_path / 'vijay.db'}")
@@ -27,7 +27,10 @@ def test_vijay_new_entry_opens_the_excel_uploader(tmp_path, monkeypatch):
     app.run()
 
     assert not app.exception
-    new_entry = next(tab for tab in app.tabs if tab.label == 'New Entry')
-    uploader, = new_entry.get('file_uploader')
-    assert uploader.proto.label == 'Upload Excel File'
-    assert list(uploader.proto.type) == ['.xls', '.xlsx']
+    assert [tab.label for tab in app.tabs] == ['New Entry', 'Additional Payment', 'Records']
+    new_entry = app.tabs[0]
+    invoice, workbook = new_entry.get('file_uploader')
+    assert invoice.proto.label == 'Upload Bisleri Invoices'
+    assert set(invoice.proto.type) == {'.pdf', '.jpg', '.jpeg', '.png'}
+    assert workbook.proto.label == 'Upload Excel File'
+    assert list(workbook.proto.type) == ['.xls', '.xlsx']

@@ -61,7 +61,7 @@ def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
     assert not any(button.label == 'Send to Records' for button in app.button)
     assert store.load_workbook_draft('Vijay') == (None, None)
     new_entry = next(tab for tab in app.tabs if tab.label == 'New Entry')
-    assert len(new_entry.get('file_uploader')) == 1
+    assert any(upload.proto.label == 'Upload Excel File' for upload in new_entry.get('file_uploader'))
 
     records = next(tab for tab in app.tabs if tab.label == 'Records')
     for widget in records.date_input:

@@ -1,0 +1,22 @@
+<style>
+.st-key-vijay_invoice_entry{background:radial-gradient(ellipse at center,#f9fbff,#e9f1fd);
+border:1px solid #d8e4fc;border-radius:24px;padding:clamp(12px,3vw,44px);color:#0b143e;min-height:54vh}
+.st-key-vijay_invoice_entry .vi-hero{text-align:center;margin:14px auto 28px}
+.st-key-vijay_invoice_entry .vi-hero h1{font-size:clamp(27px,4vw,46px);font-weight:800;letter-spacing:-.045em;color:#0b143e;padding:0;margin:12px 0}
+.st-key-vijay_invoice_entry .vi-hero p{font-size:clamp(15px,2vw,20px);color:#35436a}
+.vi-art{position:relative;width:215px;height:154px;margin:auto;isolation:isolate}
+.vi-art:before{content:"";position:absolute;inset:44px 0 5px;border-radius:50%;background:#dce9fc}
+.vi-art b,.vi-art i{position:absolute;left:44px;top:12px;width:132px;height:127px;border:2px solid #c4d5f4;
+border-radius:12px;background:#fff;transform:rotate(-8deg);box-shadow:0 8px 18px #4070ac24}
+.vi-art b{padding:12px 12px 8px;text-align:left;color:#00756c;font:bold italic 23px Georgia}
+.vi-art b:after{content:"";display:block;height:47px;margin-top:5px;background:repeating-linear-gradient(#e0e9f7 0 5px,transparent 5px 12px);border-radius:4px}
+.vi-art em{font:800 10px system-ui;color:#0756a6;display:block;text-align:right}
+.vi-art i{left:29px;top:22px;transform:rotate(-21deg)}
+.vi-badge{position:absolute;bottom:5px;right:25px;border-radius:50%;width:42px;height:42px;background:#0bab55;color:white;display:grid;place-items:center;font-weight:800;font-size:23px}
+.vi-spin{border:6px solid #c8dafe;border-top-color:#005dff;background:#f9fbff;animation:vi-spin 1s linear infinite}
+@keyframes vi-spin{to{transform:rotate(360deg)}}
+.st-key-vijay_invoice_drop{max-width:920px;margin:0 auto;background:#f9fbffbb;border-color:#ccdcfa;border-radius:22px}
+.st-key-vijay_invoice_entry button[kind="primary"]{background:#0562fb!important;border-color:#0562fb!important;color:white!important;border-radius:18px}
+.st-key-vijay_invoice_entry [data-testid="stMetric"]{padding:10px 14px;background:#f7faff;border:1px solid #d5e3fd;border-radius:14px}
+.st-key-vijay_invoice_preview{border-color:#cddcfa;background:#f8faffbb;border-radius:18px}
+</style>

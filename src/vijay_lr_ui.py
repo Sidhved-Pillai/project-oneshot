@@ -271,7 +271,7 @@ def render_match_lr(store, extract, api_key, model):
                                 else:
                                     st.session_state[JOB] = {"id": uuid.uuid4().hex, "started": timestamp(),
                                                              "files": files, "candidates": candidates, "results": []}
-                                    st.query_params["oneshot_tab"] = "Match LR"
+                                    st.query_params["oneshot_tab"] = "Additional Payment"
                                     st.rerun()
                 _history(store)
 

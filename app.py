@@ -106,6 +106,7 @@ from src.access_control_v2 import LIMITED_RECORD_BRANCH
 from src.entry_duplicate_ui_v2 import REVIEW_KEY, review_entry_duplicates
 from src.entry_duplicates import EntryDuplicateReview, matching_entry_groups
 from src.vijay_workbook_ui_v3 import render_workbook
+from src.vijay_invoice_entry import render_invoice_entry
 from src.killbill_link import DOCUMENT, LINK_REASON, needs_attention, lazy_evidence
 from src.invoice_archive import ArchiveError
 from src.vijay_finance import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers
@@ -2238,12 +2239,16 @@ elif current_user == 'Nikhat':
     expense_tab, records_tab, pending_tab, reports_tab, logs_tab = st.tabs(
         tab_names, default=remembered_tab(tab_names))
     new_tab = None
+elif current_user == 'Vijay':
+    tab_names = ['New Entry', 'Additional Payment', 'Records']
+    new_tab, expense_tab, records_tab = st.tabs(tab_names, default=remembered_tab(tab_names))
+    reports_tab = logs_tab = None
 elif current_user in PENDING_PAYMENT_USERS:
     tab_names = ["New Entry", "Direct Expenses", "Records", "Ledger" if current_user == 'Ajit' else "Pending Payments", "Generate Reports", "Logs"]
     new_tab, expense_tab, records_tab, pending_tab, reports_tab, logs_tab = st.tabs(
         tab_names, default=remembered_tab(tab_names))
 else:
-    tab_names = ["New Entry", "Match LR" if current_user == "Vijay" else "Direct Expenses", "Records", "Generate Reports", "Logs"]
+    tab_names = ["New Entry", "Direct Expenses", "Records", "Generate Reports", "Logs"]
     new_tab, expense_tab, records_tab, reports_tab, logs_tab = st.tabs(tab_names, default=remembered_tab(tab_names))
 if can_use_direct_expenses:
     st.html('<style>.st-key-refresh_expense_snapshot{display:none!important}</style>')
@@ -2450,7 +2455,16 @@ def render_new_entry():
 if new_tab is not None:
     with new_tab:
         if current_user == "Vijay":
-            render_workbook(store, current_user, vijay_workbook_payload)
+            def invoice_payload(values, file):
+                payload = vijay_workbook_payload(values)
+                payload["dtr_data"].pop(DOCUMENT, None)
+                payload.update(file_values([file]))
+                return payload
+
+            render_invoice_entry(store, current_user, normalization_rows, BRANCHES,
+                                 extract_intake, secret("GEMINI_API_KEY"), secret("GEMINI_MODEL"), invoice_payload)
+            with st.expander("Upload Existing Workbook"):
+                render_workbook(store, current_user, vijay_workbook_payload)
         else:
             render_new_entry()
 
@@ -2619,7 +2633,10 @@ def render_direct_expenses():
 if expense_tab is not None:
     with expense_tab:
         if current_user == "Vijay":
-            render_match_lr(store, extract_intake, secret("GEMINI_API_KEY"), secret("GEMINI_MODEL"))
+            st.subheader("Additional Payment")
+            st.caption("Payment entry will be available in a later update.")
+            with st.expander("Match LR"):
+                render_match_lr(store, extract_intake, secret("GEMINI_API_KEY"), secret("GEMINI_MODEL"))
         else:
             render_direct_expenses()
 
@@ -3339,21 +3356,23 @@ def render_generate_reports(defer_results=False):
                 st.subheader(f"P&L Report ({pnl_ownership_filter})")
                 pnl_table(frame)
                 st.download_button("Download P&L Report", cached_pnl_excel(pnl_rows, start, end), f"PNL-{start}-{end}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", disabled=not can_generate_pnl, on_click=audit_action, args=("Downloaded P&L report", "", f"{start:%d/%m/%Y} to {end:%d/%m/%Y}"))
-with reports_tab:
-    # This runs on full app refreshes; fragment-only report actions reuse the
-    # current snapshot and do not rebuild New Entry, Records or the dashboard.
-    st.session_state['_report_source'] = (normalization_rows, balance_requests, upi_requests)
-    st.session_state['_report_snapshot_has_payments'] = current_user in BALANCE_PAYMENT_USERS or current_user in SPECIAL_MEMBERS
-    st.session_state['_report_refresh_metadata'] = True
-    render_generate_reports(defer_results=(
-        not st.session_state.get('report_apply_requested') and remembered_tab(tab_names) != 'Generate Reports'
-    ))
+if reports_tab is not None:
+    with reports_tab:
+        # This runs on full app refreshes; fragment-only report actions reuse the
+        # current snapshot and do not rebuild New Entry, Records or the dashboard.
+        st.session_state['_report_source'] = (normalization_rows, balance_requests, upi_requests)
+        st.session_state['_report_snapshot_has_payments'] = current_user in BALANCE_PAYMENT_USERS or current_user in SPECIAL_MEMBERS
+        st.session_state['_report_refresh_metadata'] = True
+        render_generate_reports(defer_results=(
+            not st.session_state.get('report_apply_requested') and remembered_tab(tab_names) != 'Generate Reports'
+        ))
 
-with logs_tab:
-    if not is_special_member:
-        st.warning("Logs are available only to special members.")
-    else:
-        render_logs(dashboard_logs, store)
+if logs_tab is not None:
+    with logs_tab:
+        if not is_special_member:
+            st.warning("Logs are available only to special members.")
+        else:
+            render_logs(dashboard_logs, store)
 
 if current_user == 'Sid' and st.session_state.pop('dashboard_pnl_jump', False):
     switch_to_reports()
