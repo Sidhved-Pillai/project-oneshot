@@ -110,6 +110,7 @@ from src.vijay_finance import project_vijay_records, vijay_finance_summary, reco
 from src.records_filter_url import encode_filters
 from src.records_refresh import replace_saved_record
 from src.tab_persistence_v4 import tab_persistence_script
+from src.action_button_feedback import action_button_feedback_script
 from src.record_form_v6 import record_form
 from src.dialog_browser_v4 import explicit_close_script, saved_record_script, close_edited_record_script
 
@@ -1699,6 +1700,7 @@ def trip_form(prefix, memory, allowed_branches=None, simplified=False, layout_ta
     return v
 
 
+components.html(action_button_feedback_script(), height=0, scrolling=False)
 require_authentication()
 # Sid has no entry forms to recover. A browser-component handshake must not
 # block his dashboard/reports (including after a reconnect or browser update).
