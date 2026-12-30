@@ -103,7 +103,8 @@ def test_metadata_change_is_not_downloaded():
     assert not client.downloads
 
 def test_full_workbook_ui_links_and_flags_without_download(tmp_path,monkeypatch):
-    from streamlit.testing.v1 import AppTest
+    from tests.test_vijay_workbook_import import legacy_workbook_app
+
     db=f"sqlite:///{tmp_path / 'ui-test.db'}"
     monkeypatch.setenv("DATABASE_URL",db)
     monkeypatch.setattr('src.entry_drafts.entry_draft_bridge', lambda user: None)
@@ -117,7 +118,7 @@ def test_full_workbook_ui_links_and_flags_without_download(tmp_path,monkeypatch)
     rows=read_workbook("from_killbill.xlsx",data.getvalue())
     store=RequestStore(db)
     store.save_workbook_draft("Vijay",None,{"name":"from_killbill.xlsx","size":len(data.getvalue()),"rows":rows,"published":False,"id":"synthetic-test"})
-    app=AppTest.from_file("app.py",default_timeout=30)
+    app=legacy_workbook_app()
     app.session_state["authenticated"]=True
     app.session_state["authenticated_user"]="Vijay"
     app.session_state["is_special_member"]=False

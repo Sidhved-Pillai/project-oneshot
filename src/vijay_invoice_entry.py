@@ -151,7 +151,7 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
                 st.caption('PDF, JPG, PNG · Multiple files allowed · Up to 12 MB per file')
                 if st.button('Process Invoices', type='primary', icon=':material/upload:', disabled=not uploads):
                     if not api_key:
-                        st.error('Invoice scanning is temporarily unavailable. The workbook upload is available below.')
+                        st.error('Invoice scanning is temporarily unavailable. Please try again later.')
                         return
                     if len(uploads) > 100 or sum(upload.size for upload in uploads) > 96 * 1024**2:
                         st.error('Choose up to 100 invoices and 96 MB per batch.')

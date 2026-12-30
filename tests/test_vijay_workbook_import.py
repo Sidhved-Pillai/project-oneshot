@@ -1,5 +1,6 @@
 import datetime as dt
 from io import BytesIO
+from pathlib import Path
 import json
 
 from openpyxl import Workbook
@@ -8,6 +9,19 @@ from streamlit.testing.v1 import AppTest
 from src.request_store import RequestStore
 from src.vijay_workbook import prepare_upload_records, read_workbook
 from tests.test_report_studio import apply, report_source
+
+
+def legacy_workbook_app():
+    """Mount the retired workbook UI in the app for migration regression tests."""
+    source = Path('app.py').read_text()
+    marker = '            render_invoice_entry(store,'
+    start = source.index(marker)
+    stop = source.index('        else:', start)
+    source = source[:start] + (
+        '            from src.vijay_workbook_ui import render_workbook\n'
+        '            render_workbook(store, current_user, vijay_workbook_payload)\n'
+    ) + source[stop:]
+    return AppTest.from_string(source, default_timeout=30)
 
 
 def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
@@ -33,7 +47,7 @@ def test_vijay_spreadsheet_publish_and_report_routing(tmp_path, monkeypatch):
         'name': 'trips.xlsx', 'size': len(content.getvalue()), 'rows': rows,
         'published': False, 'id': 'test-workbook',
     })
-    app = AppTest.from_file('app.py', default_timeout=30)
+    app = legacy_workbook_app()
     app.session_state['authenticated'] = True
     app.session_state['authenticated_user'] = 'Vijay'
     app.session_state['is_special_member'] = False

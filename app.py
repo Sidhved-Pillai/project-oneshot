@@ -105,7 +105,6 @@ from src.operational_dates_v2 import OPERATIONS_START
 from src.access_control_v2 import LIMITED_RECORD_BRANCH
 from src.entry_duplicate_ui_v2 import REVIEW_KEY, review_entry_duplicates
 from src.entry_duplicates import EntryDuplicateReview, matching_entry_groups
-from src.vijay_workbook_ui_v3 import render_workbook
 from src.vijay_invoice_entry import render_invoice_entry
 from src.killbill_link import DOCUMENT, LINK_REASON, needs_attention, lazy_evidence
 from src.invoice_archive import ArchiveError
@@ -2463,8 +2462,6 @@ if new_tab is not None:
 
             render_invoice_entry(store, current_user, normalization_rows, BRANCHES,
                                  extract_intake, secret("GEMINI_API_KEY"), secret("GEMINI_MODEL"), invoice_payload)
-            with st.expander("Upload Existing Workbook"):
-                render_workbook(store, current_user, vijay_workbook_payload)
         else:
             render_new_entry()
 
