@@ -96,7 +96,7 @@ render_filters([
 
 @pytest.mark.parametrize('member,can_review', [
     ('Sid', True), ('Vinod', True), ('Nikhil', True), ('Nikhat', True),
-    ('Ajit', True), ('Shyam', True), ('Vijay', False), ('Nitish', False),
+    ('Ajit', True), ('Shyam', True), ('Nitish', False),
     ('Gopal', False), ('Manish', False), ('Ashok', False),
 ])
 def test_older_company_review_filter_is_limited_to_reviewers(member, can_review):

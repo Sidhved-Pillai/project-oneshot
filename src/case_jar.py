@@ -21,7 +21,7 @@ def case_jar_totals(items):
         if not math.isfinite(quantity) or quantity < 0:
             continue
         found = True
-        if re.search(r'(?<![\d.])20(?:\.0+)?[\s.\-]*(?:LIT(?:RE|ER)S?|LTRS?|L)\b', description.upper()):
+        if re.search(r'(?<![\d.])20(?:\.0+)?[\s.\-]*(?:LIT(?:RE|ER)S?|LTRS?|L)(?:\b|(?=JAR))', description.upper()):
             jars += quantity
         else:
             cases += quantity

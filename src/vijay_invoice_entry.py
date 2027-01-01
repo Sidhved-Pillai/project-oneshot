@@ -8,6 +8,8 @@ import streamlit as st
 
 from .branch_names import canonical_branch
 from .entry_duplicates import trip_data
+from .dtr_dates import parse_dtr_date
+from .vijay_locations import is_short_location
 from .number_format import format_inr
 from .vehicle_normalization import canonical_vehicle_number
 from .vijay_freight import saved_customers
@@ -21,7 +23,7 @@ from .vijay_workbook import prepare_row
 STATE = 'vijay_invoice_batch'
 NUMERIC = {'Case', 'Jar', 'Revenue Freight'}
 REQUIRED = ('Date', 'Invoice Number', 'Vehicle Number', 'From', 'To', 'Customer Name',
-            'Branch', 'Own / Outside', 'Revenue Freight')
+            'Branch', 'Own / Outside', 'Revenue Freight', 'Case', 'Jar')
 
 
 @st.cache_resource
@@ -87,6 +89,8 @@ def validated_cells(cells):
         raise ValueError('Complete ' + ', '.join(missing) + '.')
     if issue := invoice_number_issue(cells['Invoice Number']):
         raise ValueError(issue)
+    if not all(is_short_location(cells[label]) for label in ('From', 'To')):
+        raise ValueError('Enter one short locality in From and one in To, for example Bhiwandi or Vasai West.')
     if not canonical_vehicle_number(cells['Vehicle Number']):
         raise ValueError('Enter a valid vehicle number.')
     return prepare_row({'cells': {**cells, 'Record Type': 'Trip', 'Company Name': 'Bisleri',
@@ -94,16 +98,25 @@ def validated_cells(cells):
                         'trip_upload': True})
 
 
-@st.fragment(run_every=0.5)
+def batch_stats(items):
+    st.html('<div class="vi-batch-stats">' + ''.join(
+        f'<div><span class="vi-stat-icon {tone}" aria-hidden="true">{icon}</span>'
+        f'<div><strong>{value}</strong><span>{label}</span></div></div>'
+        for icon, tone, value, label in items
+    ) + '</div>')
+
+
+@st.fragment(run_every=0.8)
 def processing(batch, extract, api_key, model, customers, branches):
     total = len(batch['files'])
     done = len(batch['items'])
-    heading('Processing Invoices', 'Scanning your invoices and preparing trips for review.',
-            '<span class="vi-badge vi-spin"></span>')
-    st.progress(done / total, text=f'{done} / {total} Invoices Processed')
-    for col, label, value in zip(st.container(key="vi_metrics").columns(3), ('Invoices Uploaded', 'Processed', 'Remaining'), (total, done, total - done)):
-        col.metric(label, value)
-    if st.button('Cancel Processing', icon=':material/stop_circle:'):
+    percent = round(100 * done / total)
+    st.html(f'<div class="vi-progress-card"><div><span><strong>{done} / {total}</strong> Invoices Processed</span>'
+            f'<strong>{percent}%</strong></div><progress value="{done}" max="{total}" '
+            f'aria-label="Invoices processed"></progress></div>')
+    batch_stats((('▤', 'blue', total, 'Invoices Uploaded'), ('✓', 'green', done, 'Processed'),
+                 ('◌', 'blue', total - done, 'Remaining')))
+    if st.container(key='vi_cancel').button('Cancel Processing', icon=':material/stop:'):
         reset_batch()
         st.rerun()
     future = batch.get('future')
@@ -185,6 +198,9 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
             return
         items = batch['items']
         if len(items) < len(batch['files']):
+            st.html('<span class="vi-processing-state" hidden></span>')
+            heading('Processing Invoices', 'Scanning and creating trip previews from your Bisleri invoices…',
+                    '<span class="vi-badge vi-spin"></span>')
             processing(batch, extract, api_key, model, saved_customers(rows), tuple(branches))
             return
         existing = []
@@ -198,11 +214,11 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
         ], existing)
         names = batch['duplicate_names'] + [items[i]['file']['filename'] for i in sorted(conflicts)]
         active = [item for item in items if not item.get('excluded')]
-        heading('Processing Completed', 'Review trip details and source invoices before saving.',
+        st.html('<span class="vi-review-state" hidden></span>')
+        heading('Processing Completed', 'Review the extracted trips before saving them to Records.',
                 '<span class="vi-badge">✓</span>')
-        for col, label, value in zip(st.container(key="vi_metrics").columns(3), ('Invoices Processed', 'Trip Records for Review', 'Duplicates Found'),
-                                     (len(items), len(active), len(names))):
-            col.metric(label, value)
+        batch_stats((('▤', 'green', len(items), 'Invoices Processed'), ('✓', 'green', len(active), 'Trip Records for Review'),
+                     ('!', 'amber', len(names), 'Duplicates Found')))
         with st.container(border=True, key='vijay_invoice_preview'):
             title, duplicates = st.columns([3, 1])
             title.subheader(f'Trip Records ({len(active)})')
@@ -210,20 +226,29 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
                 duplicate_details(names)
             if conflicts:
                 st.warning('Edit the flagged invoice numbers or exclude duplicate trips before saving.')
+            header = st.container(key='vi_table_header')
+            columns = ('#', 'Date', 'Invoice No.', 'Vehicle No.', 'From – To', 'Customer Name',
+                       'Vehicle Type', 'Case', 'Jar', 'Freight Charge (₹)', 'Document ID')
+            labels, actions = header.columns([8, 1.15], vertical_alignment='center')
+            labels.html('<div class="vi-table-labels">' + ''.join(f'<span>{label}</span>' for label in columns) + '</div>')
+            actions.html('<div class="vi-action-label">Actions</div>')
             for index, item in enumerate(items):
                 cells = item['cells']
+                issue = ''
                 try:
                     validated_cells(cells)
                     status = 'Ready'
-                except ValueError:
-                    status = 'Review required'
+                except ValueError as exc:
+                    status, issue = 'Review required', str(exc)
                 if index in conflicts:
                     status = 'Possible duplicate'
                 if item.get('excluded'):
                     status = 'Excluded'
                 freight = cells.get('Revenue Freight')
+                day = parse_dtr_date(cells.get('Date'))
                 info = {
-                    'Date': cells.get('Date') or '—',
+                    '#': index + 1,
+                    'Date': day.strftime('%d %b %Y') if day else (cells.get('Date') or '—'),
                     'Invoice No.': cells.get('Invoice Number') or '—',
                     'Vehicle No.': cells.get('Vehicle Number') or '—',
                     'From – To': f"{cells.get('From') or '—'} → {cells.get('To') or '—'}",
@@ -231,22 +256,26 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
                     'Vehicle Type': cells.get('Vehicle Capacity') or '—',
                     'Case': '—' if cells.get('Case') is None else f"{cells['Case']:g}",
                     'Jar': '—' if cells.get('Jar') is None else f"{cells['Jar']:g}",
-                    'Freight Charge': format_inr(freight) if freight not in ('', None) else '—',
+                    'Freight Charge (₹)': format_inr(freight) if freight not in ('', None) else '—',
                     'Document ID': item['file'].get('document_id') or source_document_id(item['file']['data']),
                 }
                 row = st.container(key=f'vi_trip_{index}')
-                details, action = row.columns([7, 1.2], vertical_alignment='center')
+                details, action = row.columns([8, 1.15], vertical_alignment='center')
+                document = escape(info.pop('Document ID'), quote=True)
                 cells_html = ''.join(
-                    f'<div><dt>{escape(label)}</dt><dd>{escape(str(value))}</dd></div>'
+                    f'<div><dt>{escape(label)}</dt><dd title="{escape(str(value), quote=True)}">{escape(str(value))}</dd></div>'
                     for label, value in info.items()
                 )
+                cells_html += f'<div><dt>Document ID</dt><dd><span class="vi-document" title="{document}">{document[:16]}…</span></dd></div>'
                 details.html(f'<dl class="vi-trip-details" aria-label="Trip preview">{cells_html}</dl>')
-                if action.button('Edit', icon=':material/edit:', key=f'vijay_invoice_edit_{batch["id"]}_{index}'):
+                row_actions = action.container(key=f'vi_actions_{index}', horizontal=True, vertical_alignment='center')
+                if row_actions.button('Edit', icon=':material/edit:', key=f'vijay_invoice_edit_{batch["id"]}_{index}'):
                     edit_trip(item, tuple(branches))
-                action.caption(status)
-                if (issue := invoice_number_issue(cells.get('Invoice Number'))) and not item.get('excluded'):
+                if status != 'Ready':
+                    action.caption(status)
+                if issue and not item.get('excluded'):
                     details.caption(issue)
-                if action.checkbox('Exclude', value=item.get('excluded', False),
+                if row_actions.checkbox('Exclude', value=item.get('excluded', False),
                                    key=f'vijay_invoice_exclude_{batch["id"]}_{index}') != item.get('excluded', False):
                     item['excluded'] = not item.get('excluded', False)
                     st.rerun()

@@ -87,7 +87,7 @@ def test_duplicate_preview_can_be_corrected_and_document_id_survives(tmp_path, m
         'id': 'test-duplicate-preview', 'files': [FILE], 'duplicate_names': [],
         'items': [{'file': FILE, 'cells': {'Date': '2026-12-24', 'Invoice Number': original,
                     'Vehicle Number': 'MH48AG8552', 'From': 'Vasai', 'To': 'Pune', 'Customer Name': 'Test consignee',
-                    'Revenue Freight': 4644, 'Branch': 'Pune', 'Own / Outside': 'Own'}}],
+                    'Revenue Freight': 4644, 'Case': 120, 'Jar': 0, 'Branch': 'Pune', 'Own / Outside': 'Own'}}],
     }
     app.run()
     new_entry = app.tabs[0]
@@ -113,3 +113,42 @@ def test_duplicate_preview_can_be_corrected_and_document_id_survives(tmp_path, m
     assert DOCUMENT_ID not in json.loads(original_trip['dtr_data'])
     assert json.loads(corrected_trip['dtr_data'])[DOCUMENT_ID] == reference
     assert store.get_evidence(corrected_trip['request_number'])['source_image'] == FILE['data']
+
+
+def test_retry_recovers_printed_quantities_and_short_route():
+    base = {
+        'company_name': 'Bisleri', 'invoice_number': 'MUMCIN270098706',
+        'date': '2026-12-24', 'from_location': 'Thane Depot',
+        'to_location': 'Shop No 9, Unknown Warehouse Building, Maharashtra 400001',
+        'customer_name': 'Test consignee',
+    }
+    prompts = []
+
+    def extract(key, mode, instructions, files, model, high_detail):
+        prompts.append(instructions)
+        fields = dict(base)
+        if len(prompts) == 2:
+            fields.update(to_location='Ghansoli, Maharashtra', vehicle_number='MH48AG8552', items=[
+                {'description': 'Mineral water 1L 12 pack', 'qty': '84 CASE'},
+                {'description': 'Bisleri 20LTRJAR', 'qty': '6'},
+                {'description': 'Total Qty', 'qty': '90'},
+            ])
+        return UnifiedIntakeResult(rows=[fields]), None
+
+    cells = scan_invoice(FILE, extract, 'test-only', None, [])
+    assert len(prompts) == 2 and 'items' in prompts[1]
+    assert (cells['From'], cells['To']) == ('Thane', 'Ghansoli')
+    assert (cells['Case'], cells['Jar'], cells['Vehicle Capacity']) == (84, 6, '9 MT')
+
+
+def test_invoice_review_rejects_full_address_and_unconfirmed_quantities():
+    from src.vijay_invoice_entry import validated_cells
+
+    cells = {'Date': '2026-12-24', 'Invoice Number': 'MUMCIN270098706', 'Vehicle Number': 'MH48AG8552',
+             'From': 'Thane', 'To': 'Vasai West', 'Customer Name': 'Test', 'Revenue Freight': 1000,
+             'Branch': 'Andheri', 'Own / Outside': 'Own', 'Case': 0, 'Jar': 6}
+    assert validated_cells(cells)['jars'] == 6
+    with pytest.raises(ValueError, match='short locality'):
+        validated_cells({**cells, 'To': 'Shop 1, Vasai West, Maharashtra'})
+    with pytest.raises(ValueError, match='Complete Case'):
+        validated_cells({**cells, 'Case': None})

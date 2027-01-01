@@ -1,5 +1,6 @@
 """Invoice extraction and atomic publishing for Vijay's New Entry."""
 from hashlib import sha256
+import re
 
 from sqlalchemy import select
 
@@ -9,7 +10,7 @@ from .invoice_numbers import invoice_identifier_tokens
 from .request_store import requests
 from .vehicle_normalization import canonical_vehicle_number
 from .vijay_freight import master_customer, normalize_origin, revenue_freight
-from .vijay_locations import canonical_vijay_location
+from .vijay_locations import short_invoice_location
 
 
 FIELDS = ('Date', 'Invoice Number', 'Vehicle Number', 'From', 'To', 'Customer Name',
@@ -33,6 +34,37 @@ def source_document_id(data):
     return 'INV-' + sha256(data).hexdigest()
 
 
+SCAN_INSTRUCTIONS = (
+    'Read one Bisleri invoice or TON delivery challan per file. '
+    'Copy the labelled Invoice No exactly and never pad or truncate it. If you see distinct invoices return each separately. '
+    'Read handwritten and printed vehicle registration in the transport section. '
+    'Read the Shipped From depot and Shipped To locality into from_location and to_location. '
+    'Return exactly one short locality per field, without streets, buildings, postcodes, state or company names. '
+    'Return the full physical delivery address separately in delivery_address for master matching. '
+    'Read the delivery customer code and the business name only from Shipped To. '
+    'On both TON challans and MUM invoices, transcribe every product description and its printed Qty in items. '
+    'Never use Free Qty, pack sizes, rates, taxes, or total rows. Never classify or calculate Case and Jar. '
+    'Keep separate product lines separate. Do not use the invoice total for freight.'
+)
+
+
+def route_fields(row):
+    master = master_customer(row.delivery_customer_code)
+    origin = short_invoice_location(normalize_origin(row.from_location), origin=True)
+    destination = next((place for value in (master[1] if master else '', row.to_location, row.delivery_address)
+                        if (place := short_invoice_location(value))), '')
+    return origin, destination, master[0] if master else row.customer_name
+
+
+def product_quantities(items):
+    """Keep unknown or incomplete product tables distinct from a confirmed zero."""
+    products = [item for item in items if not re.fullmatch(
+        r'(?:grand\s+|sub\s*)?total(?:\s+qty)?', item.description.strip(), re.IGNORECASE)]
+    if not products or any(case_jar_totals([item]) == (None, None) for item in products):
+        return None, None
+    return case_jar_totals(products)
+
+
 class InvoiceScanReview(ValueError):
     pass
 
@@ -40,11 +72,7 @@ class InvoiceScanReview(ValueError):
 def scan_invoice(file, extract, api_key, model, customers):
     result, _ = extract(
         api_key, 'ENTRY',
-        'Read one Bisleri invoice per file, including the delivery customer code, '
-        'dispatch depot, delivery destination, vehicle capacity, and product quantities. '
-        'If the file contains distinct invoices, return each in a separate row. '
-        'Copy the invoice number exactly. TON has 12 characters and MUM has 15. '
-        'Never add or remove characters to reach these lengths. Never use the invoice total for freight.',
+        SCAN_INSTRUCTIONS,
         [file], model, high_detail=True,
     )
     if not result.rows:
@@ -61,18 +89,56 @@ def scan_invoice(file, extract, api_key, model, customers):
         if not is_bisleri_invoice(row):
             raise InvoiceScanReview('No Bisleri invoice was identified. Check the source before entering details.')
         invoice = ''
-    master = master_customer(row.delivery_customer_code)
-    customer = master[0] if master else row.customer_name
-    destination = master[1] if master else canonical_vijay_location(row.delivery_address or row.to_location)
-    origin = normalize_origin(row.from_location)
+    origin, destination, customer = route_fields(row)
     date = parse_dtr_date(row.date)
-    cases, jars = case_jar_totals(row.items)
+    cases, jars = product_quantities(row.items)
+    missing = [name for name, value in (
+        ('from_location', origin), ('to_location', destination), ('customer_name', customer),
+        ('vehicle_number', row.vehicle_number), ('date', date),
+    ) if not value]
+    if cases is None:
+        missing.append('items')
+    if not invoice or invoice_number_issue(invoice):
+        missing.append('invoice_number')
+    if missing:
+        try:
+            recovered, _ = extract(
+                api_key, 'ENTRY', SCAN_INSTRUCTIONS +
+                ' Reinspect these missing or uncertain fields on the same original: ' + ', '.join(missing) +
+                '. Inspect text intersecting stamps and handwritten transport details. Never invent missing information.',
+                [file], model, high_detail=True,
+            )
+        except Exception:
+            recovered = None
+        if recovered and len(recovered.rows) == 1:
+            second = recovered.rows[0]
+            alternative = (second.invoice_number or next(iter(second.invoice_numbers), '')).strip().upper()
+            if not alternative or alternative == invoice or 'invoice_number' in missing:
+                retry_origin, retry_destination, retry_customer = route_fields(second)
+                origin, destination, customer = (origin or retry_origin, destination or retry_destination,
+                                                 customer or retry_customer)
+                date = date or parse_dtr_date(second.date)
+                for field in ('vehicle_number', 'vehicle_capacity', 'branch', 'ownership_type', 'delivery_customer_code'):
+                    if not getattr(row, field):
+                        setattr(row, field, getattr(second, field))
+                if alternative[:3] in SERIES_LENGTHS and not invoice_number_issue(alternative) and 'invoice_number' in missing:
+                    invoice = alternative
+                if 'items' in missing:
+                    cases, jars = product_quantities(second.items)
+    plate = canonical_vehicle_number(row.vehicle_number)
+    if plate:
+        history = [trip for _, trip in customers if canonical_vehicle_number(trip.get('vehicle_number')) == plate
+                   and date and (trip_date := parse_dtr_date(trip.get('trip_date'))) and trip_date <= date]
+        for field, column in (('branch', 'branch'), ('ownership_type', 'ownership_type')):
+            options = {trip[column] for trip in history if trip.get(column)}
+            if not getattr(row, field) and len(options) == 1:
+                setattr(row, field, next(iter(options)))
     freight_invoice = '' if invoice_number_issue(invoice) else invoice
     freight = revenue_freight(customer, origin, destination, date, freight_invoice, customers,
                               row.delivery_customer_code)
     return dict(zip(FIELDS, (date.isoformat() if date else '', invoice,
-                             canonical_vehicle_number(row.vehicle_number), origin, destination, customer,
-                             row.vehicle_capacity, cases, jars, freight, row.branch, row.ownership_type)))
+                             plate, origin, destination, customer,
+                             row.vehicle_capacity or "9 MT", cases, jars, freight, row.branch, row.ownership_type)))
 
 
 def invoice_conflicts(rows, existing):

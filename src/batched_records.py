@@ -51,6 +51,9 @@ def render_filters(rows, user, today, saved_companies=()):
         if restored:
             st.session_state[saved_key] = restored
     applied = {**defaults, **st.session_state.get(saved_key, {})}
+    if user == 'Vijay':
+        applied.update(branch='All', company='All', placer='All', ownership='Both')
+
     def widget_key(field):
         key = f'records_filter_draft_{user}_{field}'
         st.session_state.setdefault(key, applied[field])
@@ -65,7 +68,9 @@ def render_filters(rows, user, today, saved_companies=()):
     with st.form(f'records_filters_batch_{user}', border=False):
         if designed_records:
             st.markdown('<div class="sr-filter-title">&#9661; &nbsp; Filters</div>', unsafe_allow_html=True)
-            if user == 'Ashok':
+            if user == 'Vijay':
+                c,a,b,vehicle_col = st.columns(4)
+            elif user == 'Ashok':
                 c,a,b,branch_col,vehicle_col = st.columns(5)
                 placer_col = None
             else:
@@ -75,12 +80,16 @@ def render_filters(rows, user, today, saved_companies=()):
         start = a.date_input('Date From', key=widget_key('start'), format='DD/MM/YYYY', min_value=OPERATIONS_START)
         end = b.date_input('Date To', key=widget_key('end'), format='DD/MM/YYYY', min_value=OPERATIONS_START)
         kind = c.selectbox('Record Type', RECORD_TYPES, key=widget_key('record_type'))
-        branch_key = widget_key('branch')
-        if st.session_state[branch_key] not in branches:
-            st.session_state[branch_key] = 'All'
-        branch = branch_col.selectbox('Branch', branches, key=branch_key)
+        branch = 'All'
+        if user != 'Vijay':
+            branch_key = widget_key('branch')
+            if st.session_state[branch_key] not in branches:
+                st.session_state[branch_key] = 'All'
+            branch = branch_col.selectbox('Branch', branches, key=branch_key)
         if designed_records:
-            if user == 'Ashok':
+            if user == 'Vijay':
+                lr_col,invoice_col,reset_col,apply_col = st.columns([1,1,.48,.72])
+            elif user == 'Ashok':
                 company_col,lr_col,invoice_col,reset_col,apply_col = st.columns([1.2,1,1,.48,.72])
             else:
                 own_col,company_col,lr_col,invoice_col,reset_col,apply_col = st.columns([1,1.2,1,1,.48,.72])
@@ -96,17 +105,17 @@ def render_filters(rows, user, today, saved_companies=()):
                 format_func=(lambda item: 'All' if item == 'All' else format_inr(item)) if label == 'By Amount' else str)
         vehicle_column = vehicle_col if designed_records else (b if kind == TRIP_RECORDS and user != 'Ashok' else a)
         vehicle = select(vehicle_column,'Vehicle no.',['All',*vehicles],'vehicle')
-        company = select(company_col,'Company Name',companies,'company')
+        company = 'All' if user == 'Vijay' else select(company_col,'Company Name',companies,'company')
         placer, ownership, amount, heading = 'All', 'Both', 'All', 'All'
         if kind == TRIP_RECORDS:
-            if user != 'Ashok':
+            if user not in {'Ashok', 'Vijay'}:
                 placer = select(a,'Vehicle placed by',['All',*CANONICAL_VEHICLE_PLACERS],'placer')
                 ownership = select(c,'Own or outside',['Both','Own','Outside'],'ownership')
         elif kind == DIRECT_EXPENSES:
             expenses = [r for r in rows if r.get('report_scope') == 'Expense']
             amounts = sorted({float(value) for row in expenses for value in expense_amounts(row)})
             expenses += [projected for row in rows if (projected := route_export_row(row)) is not None]
-            if user == 'Ashok' and designed_records:
+            if user in {'Ashok', 'Vijay'} and designed_records:
                 amount_col, heading_col = st.columns(2)
             else:
                 amount_col, heading_col = (placer_col if designed_records else b), c

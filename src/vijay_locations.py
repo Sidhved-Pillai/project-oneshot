@@ -81,3 +81,35 @@ def canonical_vijay_location(value, *, origin=False):
         if score > best[0]:
             best = (score, row["short_address"])
     return _display_short(best[1]) if best[0] >= 0.62 else original
+
+
+_ADDRESS_PART = re.compile(
+    r'\b(?:building|bldg|warehouse|house|shop|plot|floor|road|highway|near|sector|gstin|'
+    r'private limited|pvt\.? ltd|pin code|industrial estate|industrial park)\b',
+    re.IGNORECASE,
+)
+_POSTAL_SUFFIX = re.compile(
+    r'(?:[,\s]+(?:maharashtra|gujarat|india|mh|gj|ind|\d{6})\b)+[,.\s]*$', re.IGNORECASE,
+)
+
+
+def is_short_location(value):
+    text = str(value or '').strip()
+    return bool(
+        re.fullmatch(r"[A-Za-z][A-Za-z .'-]{0,35}", text)
+        and len(text.split()) <= 4
+        and not _ADDRESS_PART.search(text)
+        and not re.search(r'\b(?:and|or|unknown|unreadable)\b', text, re.IGNORECASE)
+        and text.casefold() not in {'maharashtra', 'gujarat', 'india', 'mh', 'gj'}
+    )
+
+
+def short_invoice_location(value, *, origin=False):
+    """Resolve a single locality or leave it for review if only an address is available."""
+    if not value:
+        return ''
+    trimmed = _POSTAL_SUFFIX.sub('', str(value).strip()).strip(' ,.-')
+    if is_short_location(trimmed):
+        return _display_short(trimmed)
+    resolved = canonical_vijay_location(value, origin=origin)
+    return _display_short(resolved) if is_short_location(resolved) else ''

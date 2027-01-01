@@ -99,7 +99,7 @@ from src.member_sessions_v2 import signing_key, restore_member_session
 from src.member_session_store import get_member_session_store
 from src.member_session_ui_v2 import TOKEN_KEY, end_member_session, install_member_session_guard, session_database_unavailable
 from src.branch_names import canonical_branch as normalized_branch_name
-from src.batched_records_v12 import render_filters, filter_identifiers
+from src.batched_records_v13 import render_filters, filter_identifiers
 from src.operational_dates_v2 import OPERATIONS_START
 from src.access_control_v2 import LIMITED_RECORD_BRANCH
 from src.entry_duplicate_ui_v2 import REVIEW_KEY, review_entry_duplicates
