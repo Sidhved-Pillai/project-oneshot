@@ -1,6 +1,9 @@
 import json
 
 
+BOOKED_RTGS = "_vijay_additional_rtgs"
+
+
 def _amount(value):
     try:
         return float(value or 0)
@@ -29,6 +32,16 @@ def _data(value):
         except (TypeError, ValueError):
             return {}
     return {}
+
+
+def reportable_rtgs_advance(row):
+    """Exclude amounts booked through Additional Payment from automatic report rows."""
+    total = _amount(row.get("rtgs_advance"))
+    if row.get("created_by") == "Vijay":
+        booked = _amount(_data(row.get("dtr_data")).get(BOOKED_RTGS))
+        if booked:
+            return max(0, round(total - booked, 2))
+    return total
 
 
 def reconcile_vijay_identifiers(original_lr, original_invoice, edited_lr, edited_invoice):
@@ -62,7 +75,7 @@ def project_vijay_records(records):
         finance = vijay_finance_summary(
             row.get("revenue"), row.get("upi"), row.get("diesel_advance"),
             row.get("cash_advance"), row.get("rtgs_advance"),
-            dtr.get("Toll Expense"), dtr.get("Billtee"),
+            _amount(dtr.get("Toll Expense")) + _amount(dtr.get("Unloading Expense")), dtr.get("Billtee"),
         )
         dtr.update({
             "LR No.": dtr.get("LR No.") or row.get("invoice_number") or dtr.get("Invoice No.", ""),

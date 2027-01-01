@@ -107,9 +107,10 @@ from src.entry_duplicate_ui_v2 import REVIEW_KEY, review_entry_duplicates
 from src.entry_duplicates import EntryDuplicateReview, matching_entry_groups
 from src.vijay_invoice_batch import DOCUMENT_ID as VIJAY_DOCUMENT_ID, source_document_id
 from src.vijay_invoice_entry import render_invoice_entry
+from src.vijay_additional_payment import render_additional_payment
 from src.killbill_link import DOCUMENT, LINK_REASON, needs_attention, lazy_evidence
 from src.invoice_archive import ArchiveError
-from src.vijay_finance import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers
+from src.vijay_finance import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers, reportable_rtgs_advance
 from src.records_filter_url import encode_filters
 from src.records_refresh import replace_saved_record
 from src.tab_persistence_v4 import tab_persistence_script
@@ -2635,8 +2636,7 @@ def render_direct_expenses():
 if expense_tab is not None:
     with expense_tab:
         if current_user == "Vijay":
-            st.subheader("Additional Payment")
-            st.caption("Payment entry will be available in a later update.")
+            render_additional_payment(store, current_user, normalization_rows)
             with st.expander("Match LR"):
                 render_match_lr(store, extract_intake, secret("GEMINI_API_KEY"), secret("GEMINI_MODEL"))
         else:
@@ -3256,7 +3256,9 @@ def render_generate_reports(defer_results=False):
                 billtee_candidates = billtee_rtgs_rows(
                     rtgs_trips, billtee_requests)
                 rtgs_candidates = balance_candidates + ([] if show_only_balance_payable else billtee_candidates + upi_candidates + list(reversed([
-                    item for item in trips if not workbook_record(item) and not is_historical_dtr_import(item) and number(item.get("rtgs_advance")) > 0
+                    {**item, "rtgs_advance": advance} for item in trips
+                    if not workbook_record(item) and not is_historical_dtr_import(item)
+                    and (advance := reportable_rtgs_advance(item)) > 0
                 ])))
                 rtgs_candidates = filter_report_rows([row for row in rtgs_candidates if start <= as_date(row.get('trip_date')) <= end], filters)
                 rtgs_candidates.sort(key=lambda row: 1 if row.get('rtgs_later') else 0 if row.get('rtgs_done') else 2)
