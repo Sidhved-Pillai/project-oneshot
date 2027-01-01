@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .entry_duplicates import trip_data
 from .invoice_display import dtr_invoice_text
-from .vijay_finance import BOOKED_RTGS, vijay_finance_summary
+from .vijay_finance_v2 import BOOKED_RTGS, vijay_finance_summary
 
 
 _component = components.declare_component(

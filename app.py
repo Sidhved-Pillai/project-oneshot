@@ -110,7 +110,7 @@ from src.vijay_invoice_entry import render_invoice_entry
 from src.vijay_additional_payment import render_additional_payment
 from src.killbill_link import DOCUMENT, LINK_REASON, needs_attention, lazy_evidence
 from src.invoice_archive import ArchiveError
-from src.vijay_finance import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers, reportable_rtgs_advance
+from src.vijay_finance_v2 import project_vijay_records, vijay_finance_summary, reconcile_vijay_identifiers, reportable_rtgs_advance
 from src.records_filter_url import encode_filters
 from src.records_refresh import replace_saved_record
 from src.tab_persistence_v4 import tab_persistence_script
