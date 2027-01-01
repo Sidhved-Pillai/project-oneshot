@@ -157,7 +157,7 @@ def invoice_conflicts(rows, existing):
     return conflicts
 
 
-def save_invoice_batch(store, owner, batch_id, records):
+def save_invoice_batch(store, owner, batch_id, records, *, draft_version=None):
     if owner != 'Vijay' or not records or any(
         row.get('created_by') != owner or row.get('report_scope') != 'DTR' or not row.get('source_image')
         for row in records
@@ -182,4 +182,8 @@ def save_invoice_batch(store, owner, batch_id, records):
         from .vijay_workbook import check_duplicate_trips
 
         check_duplicate_trips(records, existing)
+        if draft_version is not None:
+            from .vijay_invoice_draft import clear_invoice_draft
+
+            clear_invoice_draft(conn, draft_version)
         store._create_workbook_records(conn, [{**record, 'batch_id': batch_id} for record in records])

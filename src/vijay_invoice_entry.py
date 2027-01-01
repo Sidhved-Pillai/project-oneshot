@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import streamlit as st
 import streamlit.components.v1 as components
+from sqlalchemy.exc import SQLAlchemyError
 
 from .branch_names import canonical_branch
 from .entry_duplicates import trip_data
@@ -16,6 +17,9 @@ from .vijay_freight import saved_customers
 from .vijay_invoice_batch import (
     FIELDS, InvoiceScanReview, invoice_conflicts, invoice_number_issue, save_invoice_batch,
     scan_invoice, source_document_id,
+)
+from .vijay_invoice_draft import (
+    DraftChanged, checkpoint_invoice_draft, clear_invoice_draft, load_invoice_draft,
 )
 from .vijay_lr_ui import _file_payload
 from .vijay_workbook import prepare_row
@@ -36,10 +40,25 @@ def scanner_pool():
 
 
 def reset_batch():
+    st.session_state['vi_draft_loaded'] = True
     batch = st.session_state.pop(STATE, None)
     if batch and batch.get('future'):
         batch['future'].cancel()
     st.session_state['vijay_invoice_upload_version'] = uuid4().hex
+
+
+def discard_batch(store, batch):
+    try:
+        with store.engine.begin() as conn:
+            clear_invoice_draft(conn, batch['draft_version'])
+    except DraftChanged as exc:
+        st.error(str(exc))
+        return False
+    except SQLAlchemyError:
+        st.error('Could not remove the saved draft. Try again.')
+        return False
+    reset_batch()
+    return True
 
 
 def heading(title, description, badge=''):
@@ -48,7 +67,8 @@ def heading(title, description, badge=''):
 
 
 @st.dialog('Edit Trip')
-def edit_trip(item, branches, issue=""):
+def edit_trip(store, batch, index, branches, issue=""):
+    item = batch['items'][index]
     st.html('<span class="vi-edit-dialog" hidden></span>')
     issue = item.get('error') or issue
     if issue:
@@ -63,8 +83,8 @@ def edit_trip(item, branches, issue=""):
         cells = item['cells']
         columns = st.columns(2)
         values = {}
-        for index, label in enumerate(FIELDS):
-            column = columns[index % 2]
+        for field_index, label in enumerate(FIELDS):
+            column = columns[field_index % 2]
             value = cells.get(label)
             display_label = 'Freight Charge (₹)' if label == 'Revenue Freight' else label
             if label in NUMERIC:
@@ -79,11 +99,14 @@ def edit_trip(item, branches, issue=""):
     if save:
         try:
             validated_cells(values)
+            updated = list(batch['items'])
+            updated[index] = {'file': file, 'cells': values}
+            checkpoint_invoice_draft(store, batch, updated)
         except ValueError as exc:
             st.error(str(exc))
+        except SQLAlchemyError:
+            st.error('Could not save your changes. Try again before leaving this popup.')
         else:
-            item['cells'] = values
-            item.pop('error', None)
             st.rerun()
 
 
@@ -111,7 +134,7 @@ def batch_stats(items):
 
 
 @st.fragment(run_every=0.8)
-def processing(batch, extract, api_key, model, customers, branches):
+def processing(store, batch, extract, api_key, model, customers, branches):
     total = len(batch['files'])
     done = len(batch['items'])
     percent = round(100 * done / total)
@@ -121,8 +144,9 @@ def processing(batch, extract, api_key, model, customers, branches):
     batch_stats((('▤', 'blue', total, 'Invoices Uploaded'), ('✓', 'green', done, 'Processed'),
                  ('◌', 'blue', total - done, 'Remaining')))
     if st.container(key='vi_cancel').button('Cancel Processing', icon=':material/stop:'):
-        reset_batch()
-        st.rerun()
+        if discard_batch(store, batch):
+            st.rerun()
+        return
     future = batch.get('future')
     if future is None:
         batch['future'] = scanner_pool().submit(scan_invoice, batch['files'][done], extract,
@@ -137,7 +161,16 @@ def processing(batch, extract, api_key, model, customers, branches):
             cells, error = {}, 'Scanning failed. Review the source and enter trip details or remove this invoice.'
         branch = canonical_branch(cells.get('Branch'))
         cells['Branch'] = branch if branch in branches else (branches[0] if len(branches) == 1 else '')
-        batch['items'].append({'file': batch['files'][done], 'cells': cells, 'error': error})
+        try:
+            checkpoint_invoice_draft(store, batch, [
+                *batch['items'], {'file': batch['files'][done], 'cells': cells, 'error': error},
+            ])
+        except DraftChanged as exc:
+            st.error(str(exc))
+            return
+        except (SQLAlchemyError, ValueError):
+            st.error('Could not save scan progress. Retrying…')
+            return
         batch['future'] = None
         if done + 1 == total:
             st.rerun()
@@ -150,10 +183,9 @@ def duplicate_details(names):
 
 
 @st.dialog('Remove this invoice batch?')
-def confirm_replace():
+def confirm_replace(store, batch):
     st.write('This clears the current invoice preview and edits.')
-    if st.button('Remove Invoice Batch', type='primary'):
-        reset_batch()
+    if st.button('Remove Invoice Batch', type='primary') and discard_batch(store, batch):
         st.rerun()
 
 
@@ -163,6 +195,19 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
     with st.container(key='vijay_invoice_entry'):
         if count := st.session_state.pop('vijay_invoice_saved', None):
             st.success(f'{count} trip records saved. Open Records to view them.')
+        if 'vi_draft_loaded' not in st.session_state:
+            try:
+                existing_draft = load_invoice_draft(store)
+                batch = st.session_state.get(STATE)
+                if existing_draft is not None:
+                    st.session_state[STATE] = existing_draft
+                elif batch is not None and not batch.get('draft_version'):
+                    checkpoint_invoice_draft(store, batch, batch['items'])
+            except (SQLAlchemyError, ValueError):
+                st.error('Could not load your saved invoice draft. Try again.')
+                st.button('Retry Draft')
+                return
+            st.session_state['vi_draft_loaded'] = True
         batch = st.session_state.get(STATE)
         if batch is None:
             st.html('<span class="vi-upload-state" aria-hidden="true"></span>')
@@ -196,8 +241,17 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
                     except ValueError as exc:
                         st.error(str(exc))
                         return
-                    st.session_state[STATE] = {'id': uuid4().hex, 'files': files, 'items': [],
-                                               'duplicate_names': duplicate_names}
+                    batch = {'id': uuid4().hex, 'files': files, 'items': [], 'duplicate_names': duplicate_names}
+                    try:
+                        checkpoint_invoice_draft(store, batch, [])
+                    except DraftChanged as exc:
+                        st.error(str(exc))
+                        return
+                    except (SQLAlchemyError, ValueError):
+                        st.error('Could not save your upload. Try again.')
+                        st.button('Retry Upload')
+                        return
+                    st.session_state[STATE] = batch
                     st.rerun()
             return
         items = batch['items']
@@ -205,7 +259,7 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
             st.html('<span class="vi-processing-state" hidden></span>')
             heading('Processing Invoices', 'Scanning and creating trip previews from your Bisleri invoices…',
                     '<span class="vi-badge vi-spin"></span>')
-            processing(batch, extract, api_key, model, saved_customers(rows), tuple(branches))
+            processing(store, batch, extract, api_key, model, saved_customers(rows), tuple(branches))
             return
         existing = []
         for row in rows:
@@ -218,7 +272,7 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
         ], existing)
         names = batch['duplicate_names'] + [items[i]['file']['filename'] for i in sorted(conflicts)]
         st.html('<span class="vi-review-state" hidden></span>')
-        heading('Processing Completed', 'Review the extracted trips before saving them to Records.',
+        heading('Processing Completed', 'Draft saved. Review the trips before saving them to Records.',
                 '<span class="vi-badge">✓</span>')
         batch_stats((('▤', 'green', len(items), 'Invoices Processed'), ('✓', 'green', len(items), 'Trip Records for Review'),
                      ('!', 'amber', len(names), 'Duplicates Found')))
@@ -262,16 +316,16 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
                         and 0 < len(nonce) <= 64 and nonce != batch.get('review_action')):
                     batch['review_action'] = nonce
                     if event.get('action') == 'edit':
-                        edit_trip(items[index], tuple(branches), issues[index])
+                        edit_trip(store, batch, index, tuple(branches), issues[index])
         controls = st.container(key='vi_preview_controls')
         replace, save = controls.columns([1, 1])
         if replace.button('Remove and Add New File', icon=':material/refresh:', width='stretch'):
-            confirm_replace()
+            confirm_replace(store, batch)
         if save.button('Save to Records', type='primary', icon=':material/check:',
                        disabled=not items or bool(conflicts), width='stretch'):
             try:
                 records = [make_payload(validated_cells(item['cells']), item['file']) for item in items]
-                save_invoice_batch(store, owner, batch['id'], records)
+                save_invoice_batch(store, owner, batch['id'], records, draft_version=batch['draft_version'])
             except ValueError as exc:
                 st.error(str(exc))
             except Exception:

@@ -161,3 +161,37 @@ def test_invoice_review_rejects_full_address_and_unconfirmed_quantities():
         validated_cells({**cells, 'To': 'Shop 1, Vasai West, Maharashtra'})
     with pytest.raises(ValueError, match='Complete Case'):
         validated_cells({**cells, 'Case': None})
+
+
+def test_invoice_draft_restores_sources_and_edits_and_only_clears_on_success(tmp_path):
+    from src.vijay_invoice_draft import DraftChanged, checkpoint_invoice_draft, load_invoice_draft
+
+    url = f"sqlite:///{tmp_path / 'saved-draft.db'}"
+    store = RequestStore(url)
+    file = {'filename': 'test.pdf', 'mime_type': 'application/pdf', 'data': b'%PDF-original'}
+    batch = {'id': 'draft-test', 'files': [file], 'items': [], 'duplicate_names': []}
+    checkpoint_invoice_draft(store, batch, [])
+    checkpoint_invoice_draft(store, batch, [{'file': file, 'cells': {'Invoice Number': 'TON123456789'}}])
+
+    fresh_store = RequestStore(url)
+    restored = load_invoice_draft(fresh_store)
+    assert restored['items'][0]['file']['data'] == file['data']
+    stale = load_invoice_draft(fresh_store)
+    edited = [{'file': file, 'cells': {'Invoice Number': 'TON987654321'}}]
+    checkpoint_invoice_draft(fresh_store, restored, edited)
+    with pytest.raises(DraftChanged):
+        checkpoint_invoice_draft(store, stale, stale['items'])
+    assert load_invoice_draft(store)['items'][0]['cells']['Invoice Number'] == 'TON987654321'
+
+    record = {'created_by': 'Vijay', 'report_scope': 'DTR', 'trip_date': date(2026, 12, 24),
+              'vehicle_number': 'MH48AG8552', 'invoice_number': 'TON987654321', 'status': 'Verified',
+              'dtr_data': {'LR No.': 'TON987654321'}, 'source_image': file['data'],
+              'source_filename': file['filename'], 'source_mime_type': file['mime_type']}
+    with pytest.raises(DraftChanged):
+        save_invoice_batch(store, 'Vijay', batch['id'], [record], draft_version=stale['draft_version'])
+    assert not store.dashboard_snapshot(include_payments=False)[0]
+
+    save_invoice_batch(store, 'Vijay', batch['id'], [record], draft_version=restored['draft_version'])
+    assert load_invoice_draft(fresh_store) is None
+    saved, = store.dashboard_snapshot(include_payments=False)[0]
+    assert store.get_evidence(saved['request_number'])['source_image'] == file['data']
