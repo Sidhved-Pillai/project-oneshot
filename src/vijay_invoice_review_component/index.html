@@ -15,7 +15,6 @@ td{height:43px;border-bottom:1px solid #d8e4fb}
 tbody tr:last-child td{border-bottom:0}
 tbody tr:nth-child(even){background:#eff4ff75}
 tbody tr:hover{background:#eaf2ff}
-tbody tr.excluded{color:#52617c;background:#eff2f7}
 .value{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .number,.actions{text-align:center}
 .actions>div{display:flex;align-items:center;justify-content:center;gap:7px}
@@ -24,12 +23,9 @@ button,.document{border:1px solid #aec4ef;background:#f9fbff;color:#12234d;borde
 .edit svg,.document svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8}
 .edit svg{pointer-events:none}
 .edit.flagged:after{content:"";position:absolute;top:1px;right:2px;width:6px;height:6px;background:#b96500;border-radius:50%}
-label{display:inline-flex;align-items:center;gap:4px;min-height:30px;cursor:pointer;font-size:11px}
-input{margin:0;width:15px;height:15px;accent-color:#0864fd;cursor:pointer}
 .document{display:inline-flex;align-items:center;gap:5px;width:100%;padding:4px 6px;border:0;background:#dfeaff;font:11px ui-monospace,monospace}
 .document span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :focus-visible{outline:2px solid #0864fd;outline-offset:1px}
-@media(min-width:801px) and (max-width:1350px){.actions label span{display:none}}
 @media(max-width:800px){
  [role=region]{max-height:600px;border:0;background:transparent;padding:2px}
  table,tbody{display:block;min-width:0}
@@ -43,9 +39,8 @@ input{margin:0;width:15px;height:15px;accent-color:#0864fd;cursor:pointer}
  .value{white-space:normal;overflow-wrap:anywhere}
  .actions{grid-column:1/-1}
  .actions>div{justify-content:flex-start;gap:14px}
- .edit,.document,label{min-height:44px}
+ .edit,.document{min-height:44px}
  .edit{width:48px}
- label{font-size:13px}
 }
 </style>
 <div role="region" aria-label="Trip records review" tabindex="0">
@@ -64,26 +59,23 @@ const file=icon('M5 3h9l5 5v13H5zM14 3v6h5M8 13h8m-8 4h6');
 const columns=[['date','Date'],['invoice','Invoice No.'],['vehicle','Vehicle No.'],['route','From – To'],['customer','Customer Name'],['capacity','Vehicle Type'],['cases','Case'],['jars','Jar'],['freight','Freight (₹)']];
 const send=(type,data={})=>parent.postMessage({isStreamlitMessage:true,type,...data},'*');
 function resize(){send('streamlit:setFrameHeight',{height:document.body.offsetHeight+2});}
-function emit(action,index,excluded){
- send('streamlit:setComponentValue',{dataType:'json',value:{action,index,excluded,nonce:crypto.randomUUID()}});
+function edit(index){
+ send('streamlit:setComponentValue',{dataType:'json',value:{action:'edit',index,nonce:crypto.randomUUID()}});
 }
 body.addEventListener('click',event=>{
  const button=event.target.closest('button[data-index]');
- if(button)emit('edit',Number(button.dataset.index));
-});
-body.addEventListener('change',event=>{
- if(event.target.matches('input[data-index]'))emit('exclude',Number(event.target.dataset.index),event.target.checked);
+ if(button)edit(Number(button.dataset.index));
 });
 window.addEventListener('message',event=>{
  if(event.source!==parent||event.data?.type!=='streamlit:render')return;
  body.innerHTML=event.data.args.rows.map(row=>{
   const index=row.index, name=esc(row.invoice==='—'?'row '+(index+1):row.invoice);
-  const status=row.excluded?'Excluded':row.status;
-  return '<tr class="'+(row.excluded?'excluded':'')+'"><td>'+(index+1)+'</td>'+
+  const status=row.status;
+  return '<tr><td>'+(index+1)+'</td>'+
    columns.map(([field,label])=>'<td class="'+(['cases','jars'].includes(field)?'number':'')+'" data-label="'+label+'"><span class="value" title="'+esc(row[field])+'">'+esc(row[field])+'</span></td>').join('')+
    '<td data-label="Document ID"><button class="document" data-index="'+index+'" aria-label="View invoice details for '+name+'" title="'+esc(row.document)+'">'+file+'<span>'+esc(row.document.slice(0,14))+'…</span></button></td>'+
-   '<td class="actions"><div><button class="edit '+(row.status&&!row.excluded?'flagged':'')+'" data-index="'+index+'" aria-label="Edit '+name+(status?' — '+esc(status):'')+'" title="'+(status?esc(status):'Edit trip')+'">'+pencil+'</button>'+
-   '<label title="Exclude from this batch"><input type="checkbox" data-index="'+index+'" aria-label="Exclude '+name+'" '+(row.excluded?'checked':'')+'><span>Exclude</span></label></div></td></tr>';
+   '<td class="actions"><div><button class="edit '+(status?'flagged':'')+'" data-index="'+index+'" aria-label="Edit '+name+(status?' — '+esc(status):'')+'" title="'+(status?esc(status):'Edit trip')+'">'+pencil+'</button>'+
+   '</div></td></tr>';
  }).join('');
  resize();
 });

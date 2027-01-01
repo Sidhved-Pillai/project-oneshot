@@ -214,22 +214,21 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
                 existing.append({'invoice_number': row.get('invoice_number'),
                                  'LR No.': trip_data(row).get('LR No.')})
         conflicts = invoice_conflicts([
-            item['cells'].get('Invoice Number') if not item.get('excluded') else None for item in items
+            item['cells'].get('Invoice Number') for item in items
         ], existing)
         names = batch['duplicate_names'] + [items[i]['file']['filename'] for i in sorted(conflicts)]
-        active = [item for item in items if not item.get('excluded')]
         st.html('<span class="vi-review-state" hidden></span>')
         heading('Processing Completed', 'Review the extracted trips before saving them to Records.',
                 '<span class="vi-badge">✓</span>')
-        batch_stats((('▤', 'green', len(items), 'Invoices Processed'), ('✓', 'green', len(active), 'Trip Records for Review'),
+        batch_stats((('▤', 'green', len(items), 'Invoices Processed'), ('✓', 'green', len(items), 'Trip Records for Review'),
                      ('!', 'amber', len(names), 'Duplicates Found')))
         with st.container(border=True, key='vijay_invoice_preview'):
             title, duplicates = st.columns([3, 1])
-            title.subheader(f'Trip Records ({len(active)})')
+            title.subheader(f'Trip Records ({len(items)})')
             if names and duplicates.button(f'View Duplicates ({len(names)})'):
                 duplicate_details(names)
             if conflicts:
-                st.warning('Edit the flagged invoice numbers or exclude duplicate trips before saving.')
+                st.warning('Correct any misread invoice numbers. For genuine duplicates, replace the batch with the invoices you want to save.')
             preview, issues = [], {}
             for index, item in enumerate(items):
                 cells = item['cells']
@@ -255,7 +254,6 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
                     if freight not in ('', None) else '—',
                     'document': item['file'].get('document_id') or source_document_id(item['file']['data']),
                     'status': 'Possible duplicate' if index in conflicts else 'Review required' if issue else '',
-                    'excluded': bool(item.get('excluded')),
                 })
             event = _review_table(rows=preview, key=f'vi_review_{batch["id"]}', default=None)
             if isinstance(event, dict):
@@ -265,17 +263,14 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
                     batch['review_action'] = nonce
                     if event.get('action') == 'edit':
                         edit_trip(items[index], tuple(branches), issues[index])
-                    elif event.get('action') == 'exclude' and type(event.get('excluded')) is bool:
-                        items[index]['excluded'] = event['excluded']
-                        st.rerun()
         controls = st.container(key='vi_preview_controls')
         replace, save = controls.columns([1, 1])
         if replace.button('Remove and Add New File', icon=':material/refresh:', width='stretch'):
             confirm_replace()
         if save.button('Save to Records', type='primary', icon=':material/check:',
-                       disabled=not active or bool(conflicts), width='stretch'):
+                       disabled=not items or bool(conflicts), width='stretch'):
             try:
-                records = [make_payload(validated_cells(item['cells']), item['file']) for item in active]
+                records = [make_payload(validated_cells(item['cells']), item['file']) for item in items]
                 save_invoice_batch(store, owner, batch['id'], records)
             except ValueError as exc:
                 st.error(str(exc))
