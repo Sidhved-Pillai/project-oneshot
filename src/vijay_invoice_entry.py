@@ -77,8 +77,6 @@ def edit_trip(store, batch, index, branches, issue=""):
     if issue:
         st.warning(issue)
     file = item['file']
-    st.download_button('Download source invoice', file['data'], file['filename'],
-                       mime=file['mime_type'], on_click='ignore')
     if file['mime_type'].startswith('image/'):
         with st.expander('View source image'):
             st.image(file['data'])
@@ -146,7 +144,8 @@ def processing(store, batch, extract, api_key, model, customers, branches, econo
             f'aria-label="Invoices processed"></progress></div>')
     batch_stats((('▤', 'blue', total, 'Invoices Uploaded'), ('✓', 'green', done, 'Processed'),
                  ('◌', 'blue', total - done, 'Remaining')))
-    if st.container(key='vi_cancel').button('Cancel Processing', icon=':material/stop:'):
+    cancel = st.container(key='vi_cancel', horizontal=True, horizontal_alignment='center')
+    if cancel.button('Cancel Processing', icon=':material/stop:'):
         if discard_batch(store, batch):
             st.rerun()
         return

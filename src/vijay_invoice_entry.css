@@ -193,7 +193,6 @@ border-radius:12px;background:#fff;transform:rotate(-8deg);box-shadow:0 8px 18px
 .vi-batch-stats strong {font-size:clamp(19px,2vw,28px);color:#0b143e;line-height:1.1}
 .vi-stat-icon {display:grid;place-items:center;width:39px;height:39px;flex:none;border-radius:50%;font-size:23px;font-weight:800}
 .vi-stat-icon.blue {color:#0054fa;background:#e4edff}.vi-stat-icon.green {color:#008334;background:#dcf4e3}.vi-stat-icon.amber {color:#ad6000;background:#fff0d5}
-.st-key-vi_cancel [data-testid="stButton"] {display:flex;justify-content:center}
 .st-key-vi_cancel button {border:1px solid #d62b38;color:#c91728;background:#fff0f1;min-height:46px;padding-inline:24px}
 .st-key-vijay_invoice_entry:has(.vi-processing-state) [data-stale="true"] {opacity:1!important}
 @media(min-width:1051px){
