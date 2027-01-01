@@ -12,10 +12,9 @@
 button:disabled{opacity:.55}.feedback{margin-top:12px}.feedback[data-error="true"]{color:#9b2631}
 
 /* Normalize native controls, including the shorter macOS and iOS selects. */
-.filters :is(input,select,button) {height:46px;min-height:46px;border-radius:11px;font-size:16px}
-.filters :is(input,select) {appearance:none;-webkit-appearance:none;display:block;padding:0 11px}
-.filters input[type="date"]::-webkit-date-and-time-value {text-align:left}
-.filters select {
+#filters > label > :is(input,select),#filters > #apply,#filters .date-trigger {height:46px;min-height:46px;border-radius:11px;font-size:16px}
+#filters > label > :is(input,select) {appearance:none;-webkit-appearance:none;display:block;padding:0 11px}
+#filters > label > select {
     padding-right:30px;
     background:#fbfcff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='m3 5 4 4 4-4' fill='none' stroke='%230b123c' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 10px center;
     text-overflow:ellipsis;
@@ -70,6 +69,37 @@ button:disabled{opacity:.55}.feedback{margin-top:12px}.feedback[data-error="true
     dialog {padding:16px}
     dialog button {min-height:44px}
 }
+
+.filters {position:relative}
+.date-field {display:grid;gap:8px;min-width:0;font-size:15px;font-weight:750}
+.date-field .date-trigger {
+    display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;
+    border:1px solid #c7d0e4;background:#fbfcff;color:#0b123c;padding:0 11px;text-align:left;
+}
+.date-trigger svg {width:17px;height:17px;color:#45547a}
+.date-calendar {
+    position:absolute;z-index:5;width:min(318px,calc(100vw - 16px));overflow:hidden;
+    background:#f8f6fb;border:1px solid #e6e0ef;border-radius:12px;box-shadow:0 8px 24px #27213f29;
+    color:#1d1925;
+}
+.date-calendar[hidden] {display:none}
+.calendar-header {
+    display:grid;grid-template-columns:32px minmax(0,1fr) minmax(0,.68fr) 32px;
+    align-items:center;gap:3px;padding:8px;background:#f0ebf7;
+}
+.calendar-header :is(button,select) {
+    background:transparent;border:0;min-height:38px;padding:4px;color:inherit;
+}
+.calendar-header button {font-size:23px}
+.calendar-days {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;padding:6px}
+.calendar-days .weekday {text-align:center;color:#625c69;font-size:13px;padding:6px 0}
+.calendar-days button {aspect-ratio:1;border-radius:50%;min-width:0;padding:0;background:transparent;font-size:15px}
+.calendar-days button:hover {background:#ece3fa}
+.calendar-days button[aria-pressed="true"] {background:#7839e9;color:white}
+@media(max-width:360px){
+    #filters .date-trigger {font-size:14px;padding-inline:8px;gap:5px}
+    .date-trigger svg {width:14px;height:14px}
+}
 </style>
 </head>
 <body>
@@ -77,14 +107,37 @@ button:disabled{opacity:.55}.feedback{margin-top:12px}.feedback[data-error="true
 <section class="title"><div class="title-icon" data-icon="database"></div><div><h1>Additional Payment</h1><p>Add or update Unloading Charges, Toll Expense, RTGS Amount and Diesel Amount for trip records.</p></div></section>
 <section class="panel filters"><h2 data-icon="filter">Filters</h2>
 <form id="filters">
-<label>Date From<input type="date" id="start" required></label>
-<label>Date To<input type="date" id="end" required></label>
+<div class="date-field">
+<span id="start-label">Date From</span>
+<button type="button" class="date-trigger" data-date-field="start" aria-haspopup="dialog" aria-expanded="false"
+        aria-labelledby="start-label start-display" aria-controls="date-calendar">
+    <span data-icon="calendar"></span><span id="start-display"></span>
+</button>
+<input type="hidden" id="start">
+</div>
+<div class="date-field">
+<span id="end-label">Date To</span>
+<button type="button" class="date-trigger" data-date-field="end" aria-haspopup="dialog" aria-expanded="false"
+        aria-labelledby="end-label end-display" aria-controls="date-calendar">
+    <span data-icon="calendar"></span><span id="end-display"></span>
+</button>
+<input type="hidden" id="end">
+</div>
 <label>From<select id="origin"><option value="">All</option></select></label>
 <label>To<select id="destination"><option value="">All</option></select></label>
 <label>Vehicle No.<select id="vehicle"><option value="">All</option></select></label>
 <label>Invoice No.<input type="search" id="invoice" placeholder="Search Invoice No."></label>
 <button class="blue" id="apply">Apply Filter</button>
 </form>
+<div id="date-calendar" class="date-calendar" role="dialog" aria-label="Choose a date" hidden>
+    <div class="calendar-header">
+        <button type="button" data-month-step="-1" aria-label="Previous month">‹</button>
+        <select id="calendar-month" aria-label="Month"></select>
+        <select id="calendar-year" aria-label="Year"></select>
+        <button type="button" data-month-step="1" aria-label="Next month">›</button>
+    </div>
+    <div id="calendar-days" class="calendar-days"></div>
+</div>
 </section>
 <section class="panel"><div class="panel-head"><div class="label"><h2 id="tripHeading"></h2><p id="selectionText">Select trips to add RTGS or Diesel amount in bulk.</p></div><div class="actions"><button class="green" data-bulk="rtgs">₹ &nbsp; Add RTGS Amt</button><button class="orange" data-bulk="diesel" data-icon="fuel">Add Diesel Amt</button></div></div>
 <div class="table trip-table"><table aria-label="Trip records"><thead><tr><th><label class="select-all"><input id="all" type="checkbox" aria-label="Select all filtered trips"><span>Select all filtered trips</span></label></th><th>Date</th><th>Invoice No.</th><th>Vehicle No.</th><th>From – To</th><th>Customer Name</th><th class="money">Freight (₹)</th><th class="money">Unloading (₹)</th><th class="money">Toll (₹)</th><th class="money">RTGS (₹)</th><th class="money">Diesel (₹)</th><th class="money">Actions</th></tr></thead><tbody id="tripRows"></tbody></table></div>
@@ -93,6 +146,7 @@ button:disabled{opacity:.55}.feedback{margin-top:12px}.feedback[data-error="true
 <dialog id="payment"><form id="paymentForm"><div class="panel-head"><h2 id="paymentTitle"></h2><button type="button" class="close" aria-label="Close">×</button></div><p id="paymentText"></p><label>Amount (₹)<input id="amount" type="number" inputmode="decimal" min="0" max="999999999" step=".01" required></label><div class="table" id="allocation"></div><div class="actions"><button type="button" class="close-cancel">Cancel</button><button class="blue">Save Amount</button></div></form></dialog>
 <script>
 const icons={
+calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-13 4h2m4 0h2m-8 3h2"/>',
 database:'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 4 18 4 18 0V5M3 12c0 4 18 4 18 0"/>',
 truck:'<path d="M2 4h13v13H8m-4 0H2V4m13 4h4l3 4v5h-3m-4 0h-3"/><circle cx="6" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>',
 filter:'<path d="M3 4h18l-7 8v7l-4 2v-9z"/>',
@@ -107,7 +161,88 @@ let rows=[], visible=[], pending, busy=false, initialized=false, page=0, pending
 const pageSize=10;
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const send=(type,data={})=>window.parent.postMessage({isStreamlitMessage:true,type,...data},'*');
-function resize(){send('streamlit:setFrameHeight',{height:Math.max(document.body.scrollHeight,$('payment').open?500:0)});}
+function resize(){
+ const calendar=$('date-calendar');
+ if(!calendar.hidden) positionCalendar();
+ const calendarBottom=calendar.hidden?0:calendar.getBoundingClientRect().bottom+window.scrollY+8;
+ send('streamlit:setFrameHeight',{height:Math.ceil(Math.max(document.body.scrollHeight,calendarBottom,$('payment').open?500:0))});
+}
+const calendar=$('date-calendar');
+const monthLabels=Array.from({length:12},(_,month)=>
+ new Intl.DateTimeFormat('en',{month:'long',timeZone:'UTC'}).format(new Date(Date.UTC(2026,month,1))));
+let dateField, calendarYear, calendarMonth, calendarTrigger;
+function setFilterDate(field,value){
+ $(field).value=value;
+ $(field+'-display').textContent=value.split('-').reverse().join('/');
+}
+function positionCalendar(){
+ const anchor=calendarTrigger.getBoundingClientRect();
+ const panel=calendar.parentElement.getBoundingClientRect();
+ const left=Math.min(anchor.left,document.documentElement.clientWidth-calendar.offsetWidth-8);
+ calendar.style.left=Math.max(8,left)-panel.left+'px';
+ calendar.style.top=anchor.bottom-panel.top+6+'px';
+}
+function renderCalendar(){
+ $('calendar-month').replaceChildren(...monthLabels.map((name,month)=>new Option(name,month)));
+ $('calendar-month').value=calendarMonth;
+ const firstYear=Math.min(2000,calendarYear),lastYear=Math.max(2100,calendarYear);
+ $('calendar-year').replaceChildren(...Array.from({length:lastYear-firstYear+1},(_,index)=>{
+  const year=firstYear+index;
+  return new Option(year,year);
+ }));
+ $('calendar-year').value=calendarYear;
+ const offset=new Date(Date.UTC(calendarYear,calendarMonth,1)).getUTCDay();
+ const length=new Date(Date.UTC(calendarYear,calendarMonth+1,0)).getUTCDate();
+ const weekdays=['Su','Mo','Tu','We','Th','Fr','Sa'].map(day=>'<span class="weekday">'+day+'</span>').join('');
+ const buttons=Array.from({length},(_,index)=>{
+  const day=index+1;
+  const value=new Date(Date.UTC(calendarYear,calendarMonth,day)).toISOString().slice(0,10);
+  return '<button type="button" data-calendar-day="'+value+'" aria-label="'+day+' '+monthLabels[calendarMonth]+' '+calendarYear+
+    '" aria-pressed="'+(value===$(dateField).value)+'">'+day+'</button>';
+ }).join('');
+ $('calendar-days').innerHTML=weekdays+'<span aria-hidden="true"></span>'.repeat(offset)+buttons;
+ resize();
+}
+function closeCalendar(restoreFocus=false){
+ if(calendar.hidden)return;
+ calendar.hidden=true;
+ calendarTrigger.setAttribute('aria-expanded','false');
+ if(restoreFocus)calendarTrigger.focus();
+ resize();
+}
+document.querySelectorAll('[data-date-field]').forEach(trigger=>{
+ trigger.addEventListener('click',()=>{
+  if(!calendar.hidden&&calendarTrigger===trigger){closeCalendar();return}
+  closeCalendar();
+  calendarTrigger=trigger;dateField=trigger.dataset.dateField;
+  const [year,month]=$(dateField).value.split('-').map(Number);
+  calendarYear=year;calendarMonth=month-1;
+  calendar.hidden=false;
+  trigger.setAttribute('aria-expanded','true');
+  renderCalendar();
+  (calendar.querySelector('[aria-pressed="true"]')||$('calendar-month')).focus();
+ });
+});
+calendar.addEventListener('click',event=>{
+ const button=event.target.closest('button');
+ if(!button)return;
+ if(button.dataset.calendarDay){
+  setFilterDate(dateField,button.dataset.calendarDay);
+  closeCalendar(true);
+ }else if(button.dataset.monthStep){
+  const adjacent=new Date(Date.UTC(calendarYear,calendarMonth+Number(button.dataset.monthStep),1));
+  calendarYear=adjacent.getUTCFullYear();calendarMonth=adjacent.getUTCMonth();
+  renderCalendar();
+ }
+});
+$('calendar-month').addEventListener('change',event=>{calendarMonth=Number(event.target.value);renderCalendar();$('calendar-month').focus()});
+$('calendar-year').addEventListener('change',event=>{calendarYear=Number(event.target.value);renderCalendar();$('calendar-year').focus()});
+document.addEventListener('pointerdown',event=>{
+ if(!calendar.hidden&&!calendar.contains(event.target)&&!event.target.closest('[data-date-field]'))closeCalendar();
+});
+document.addEventListener('keydown',event=>{
+ if(!calendar.hidden&&event.key==='Escape'){event.preventDefault();closeCalendar(true)}
+});
 function notice(message,error=false){
  $('feedback').textContent=message;
  $('feedback').dataset.error=error;
@@ -222,7 +357,7 @@ window.addEventListener('message',event=>{
  const args=event.data.args;
  rows=[...args.rows].sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
  if(!initialized){
-  $('start').value=args.start;$('end').value=args.end;
+  setFilterDate('start',args.start);setFilterDate('end',args.end);
   filters={start:args.start,end:args.end};initialized=true;
  }
  updateOptions();filterRows();

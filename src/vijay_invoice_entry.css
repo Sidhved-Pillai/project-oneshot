@@ -24,18 +24,9 @@ border-radius:12px;background:#fff;transform:rotate(-8deg);box-shadow:0 8px 18px
     overflow:hidden;
     min-height:clamp(475px,76vh,850px);
     border:0;
-    padding:clamp(18px,5vh,64px) clamp(14px,4vw,72px) 90px;
-    background:radial-gradient(ellipse at 50% 45%,#f9fbff 0%,#f0f5fd 56%,#e7f0fc 100%);
-}
-.st-key-vijay_invoice_entry:has(.vi-upload-state)::before {
-    content:"";
-    position:absolute;
-    z-index:-1;
-    inset:auto 0 0;
-    height:clamp(45px,11vh,130px);
-    background:radial-gradient(ellipse at 11% 165%,#d3e4fc 0 55%,transparent 56%),
-               radial-gradient(ellipse at 92% 145%,#dceafb 0 60%,transparent 61%);
-    pointer-events:none;
+    border-radius:0;
+    padding:clamp(18px,5vh,64px) clamp(14px,4vw,72px) 56px;
+    background:transparent;
 }
 .vi-upload-state {display:none}
 .st-key-vijay_invoice_entry:has(.vi-upload-state) .vi-hero {margin:0 auto clamp(16px,4vh,44px)}

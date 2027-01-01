@@ -17,3 +17,11 @@ iframe[title*="vijay_additional_payment"] {display:block;width:100%;background:t
 @media(min-width:751px) and (max-width:1050px){
     .stTabs [data-baseweb="tab-list"] {left:235px!important;right:225px!important}
 }
+
+/* Paint the New Entry backdrop on the workspace, beyond the padded content. */
+[data-testid="stAppViewContainer"]:has(.stTabs [data-testid="stTab"]:first-child[aria-selected="true"]):has(.vi-upload-state) {
+    background:
+        radial-gradient(ellipse 40% 13% at 9% 107%,#d9e7fc 98%,transparent 100%),
+        radial-gradient(ellipse 50% 16% at 100% 111%,#dce9fb 98%,transparent 100%),
+        radial-gradient(ellipse at 50% 48%,#f9fbff 0%,#eff4fd 60%,#e7f0fc 100%)!important;
+}
