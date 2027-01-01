@@ -105,6 +105,7 @@ from src.operational_dates_v2 import OPERATIONS_START
 from src.access_control_v2 import LIMITED_RECORD_BRANCH
 from src.entry_duplicate_ui_v2 import REVIEW_KEY, review_entry_duplicates
 from src.entry_duplicates import EntryDuplicateReview, matching_entry_groups
+from src.vijay_invoice_batch import DOCUMENT_ID as VIJAY_DOCUMENT_ID, source_document_id
 from src.vijay_invoice_entry import render_invoice_entry
 from src.killbill_link import DOCUMENT, LINK_REASON, needs_attention, lazy_evidence
 from src.invoice_archive import ArchiveError
@@ -1929,6 +1930,8 @@ def view_record(row):
         except ArchiveError:
             st.warning("Archived invoice could not be loaded. Try again or use Match LR.")
             return None
+    if document_id := raw.get(VIJAY_DOCUMENT_ID):
+        st.caption(f"Document ID · {document_id}")
     if needs_attention(row, raw):
         st.warning("Needs Attention — " + raw.get(LINK_REASON, "Invoice evidence is missing."))
     edited_item, replacement_evidence, save_clicked = record_form(
@@ -1982,6 +1985,8 @@ def view_record(row):
                 "source_mime_type": replacement_evidence.type or "application/octet-stream",
                 "source_image": replacement_evidence.getvalue(),
             })
+            if VIJAY_DOCUMENT_ID in raw:
+                raw = {**raw, VIJAY_DOCUMENT_ID: source_document_id(update_values["source_image"])}
         if is_expense:
             categories = {name: number(item.get(name)) for name in ALL_DIRECT_EXPENSE_COLUMNS}
             periods = dict(raw.get("periods", {}))

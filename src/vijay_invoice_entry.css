@@ -1,4 +1,3 @@
-<style>
 .st-key-vijay_invoice_entry{background:radial-gradient(ellipse at center,#f9fbff,#e9f1fd);
 border:1px solid #d8e4fc;border-radius:24px;padding:clamp(12px,3vw,44px);color:#0b143e;min-height:54vh}
 .st-key-vijay_invoice_entry .vi-hero{text-align:center;margin:14px auto 28px}
@@ -10,7 +9,6 @@ border:1px solid #d8e4fc;border-radius:24px;padding:clamp(12px,3vw,44px);color:#
 border-radius:12px;background:#fff;transform:rotate(-8deg);box-shadow:0 8px 18px #4070ac24}
 .vi-art b{padding:12px 12px 8px;text-align:left;color:#00756c;font:bold italic 23px Georgia}
 .vi-art b:after{content:"";display:block;height:47px;margin-top:5px;background:repeating-linear-gradient(#e0e9f7 0 5px,transparent 5px 12px);border-radius:4px}
-.vi-art em{font:800 10px system-ui;color:#0756a6;display:block;text-align:right}
 .vi-art i{left:29px;top:22px;transform:rotate(-21deg)}
 .vi-badge{position:absolute;bottom:5px;right:25px;border-radius:50%;width:42px;height:42px;background:#0bab55;color:white;display:grid;place-items:center;font-weight:800;font-size:23px}
 .vi-spin{border:6px solid #c8dafe;border-top-color:#005dff;background:#f9fbff;animation:vi-spin 1s linear infinite}
@@ -19,4 +17,135 @@ border-radius:12px;background:#fff;transform:rotate(-8deg);box-shadow:0 8px 18px
 .st-key-vijay_invoice_entry button[kind="primary"]{background:#0562fb!important;border-color:#0562fb!important;color:white!important;border-radius:18px}
 .st-key-vijay_invoice_entry [data-testid="stMetric"]{padding:10px 14px;background:#f7faff;border:1px solid #d5e3fd;border-radius:14px}
 .st-key-vijay_invoice_preview{border-color:#cddcfa;background:#f8faffbb;border-radius:18px}
-</style>
+
+.st-key-vijay_invoice_entry:has(.vi-upload-state) {
+    position:relative;
+    isolation:isolate;
+    overflow:hidden;
+    min-height:clamp(475px,76vh,850px);
+    border:0;
+    padding:clamp(18px,5vh,64px) clamp(14px,4vw,72px) 90px;
+    background:radial-gradient(ellipse at 50% 45%,#f9fbff 0%,#f0f5fd 56%,#e7f0fc 100%);
+}
+.st-key-vijay_invoice_entry:has(.vi-upload-state)::before {
+    content:"";
+    position:absolute;
+    z-index:-1;
+    inset:auto 0 0;
+    height:clamp(45px,11vh,130px);
+    background:radial-gradient(ellipse at 11% 165%,#d3e4fc 0 55%,transparent 56%),
+               radial-gradient(ellipse at 92% 145%,#dceafb 0 60%,transparent 61%);
+    pointer-events:none;
+}
+.vi-upload-state {display:none}
+.st-key-vijay_invoice_entry:has(.vi-upload-state) .vi-hero {margin:0 auto clamp(16px,4vh,44px)}
+.st-key-vijay_invoice_entry:has(.vi-upload-state) .vi-art {
+    width:clamp(200px,25vw,370px);
+    height:auto;
+    aspect-ratio:1.55;
+    margin:0 auto clamp(16px,3vh,30px);
+}
+.st-key-vijay_invoice_entry:has(.vi-upload-state) .vi-art::before {
+    inset:36% 1% 8%;
+    transform:rotate(-9deg);
+    background:#dceafd;
+}
+.st-key-vijay_invoice_entry:has(.vi-upload-state) .vi-art :is(b,i,.vi-front) {
+    position:absolute;
+    left:24%;
+    top:5%;
+    width:50%;
+    height:88%;
+    border:2px solid #c4d5f4;
+    border-radius:13px;
+    background:#fbfdff;
+}
+.st-key-vijay_invoice_entry:has(.vi-upload-state) .vi-art i {
+    top:25%;
+    left:14%;
+    height:66%;
+    transform:rotate(-20deg);
+    background:repeating-linear-gradient(#dfebfb 0 7px,#f6faff 7px 19px);
+}
+.st-key-vijay_invoice_entry:has(.vi-upload-state) .vi-art b {
+    font-size:clamp(23px,3vw,39px);
+    padding:5% 8% 5%;
+}
+.st-key-vijay_invoice_entry:has(.vi-upload-state) .vi-art b::after {height:44%}
+.st-key-vijay_invoice_entry:has(.vi-upload-state) .vi-art .vi-front {
+    left:56%;
+    top:30%;
+    width:30%;
+    height:65%;
+    transform:rotate(7deg);
+    box-shadow:0 8px 18px #4070ac14;
+}
+.vi-front {display:none}
+.st-key-vijay_invoice_entry:has(.vi-upload-state) .vi-art .vi-front {
+    display:block;
+    padding-top:9%;
+    color:#12467d;
+    font-size:clamp(9px,1.2vw,15px);
+    font-weight:850;
+    box-sizing:border-box;
+}
+.st-key-vijay_invoice_entry:has(.vi-upload-state) .vi-front::after {
+    content:"";
+    position:absolute;
+    inset:42% 13% 12%;
+    background:repeating-linear-gradient(#e0e9f7 0 5px,transparent 5px 12px);
+}
+.st-key-vijay_invoice_drop {
+    width:100%;
+    max-width:980px;
+    padding:clamp(12px,2vw,27px);
+    background:#f8fbffe6;
+    box-shadow:0 10px 24px #215ba00b;
+}
+.st-key-vijay_invoice_drop [data-testid="stFileUploader"],
+.st-key-vijay_invoice_drop [data-testid="stFileUploaderDropzone"] {
+    border:0;
+    padding:0;
+    background:transparent;
+    box-shadow:none;
+    transform:none;
+}
+.st-key-vijay_invoice_drop [data-testid="stFileUploaderDropzoneInstructions"] {display:none}
+.st-key-vijay_invoice_drop [data-testid="stFileUploaderDropzone"] button {
+    min-height:52px;
+    min-width:min(100%,190px);
+    padding:0 22px;
+    border:0;
+    border-radius:999px;
+    background:#0566fa;
+    color:#fff;
+    font-size:0;
+    box-shadow:0 5px 14px #075def33;
+}
+.st-key-vijay_invoice_drop [data-testid="stFileUploaderDropzone"] button::after {
+    content:"↑  Upload";
+    font-size:clamp(17px,2vw,22px);
+    font-weight:750;
+}
+.st-key-vijay_invoice_drop [data-testid="stFileUploaderDropzone"] button:hover {background:#0058de;color:#fff}
+.vi-upload-support {
+    border-left:1px solid #bfcff0;
+    padding:4px clamp(9px,2vw,26px);
+    color:#1d2e58;
+    font-size:clamp(15px,2vw,21px);
+}
+.vi-upload-support span {padding:0 5px;color:#526588}
+.vi-upload-support small {display:block;color:#46577a;font-size:13px;margin-top:4px}
+.st-key-vijay_invoice_preview .pnl-report-table td:last-child {
+    max-width:250px;
+    white-space:normal;
+    overflow-wrap:anywhere;
+    font-family:monospace;
+    font-size:12px;
+}
+@media(max-width:680px) {
+    .st-key-vijay_invoice_drop [data-testid="stHorizontalBlock"] {flex-wrap:wrap}
+    .st-key-vijay_invoice_drop [data-testid="stColumn"] {flex-basis:100%;min-width:100%}
+    .st-key-vijay_invoice_drop [data-testid="stFileUploaderDropzone"] {justify-content:center}
+    .vi-upload-support {text-align:center;border-left:0}
+}

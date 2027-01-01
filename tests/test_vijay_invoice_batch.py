@@ -10,11 +10,12 @@ from src.vijay_invoice_batch import invoice_conflicts, save_invoice_batch, scan_
 FILE = {'filename': 'test.pdf', 'mime_type': 'application/pdf', 'data': b'%PDF-test'}
 
 
-def test_scan_uses_invoice_fields_and_classifies_quantities():
+@pytest.mark.parametrize('invoice', ['MUMCIN270098706', 'TON12345'])
+def test_scan_preserves_invoice_reading_and_classifies_quantities(invoice):
     def extract(key, mode, instructions, files, model, high_detail):
         assert mode == 'ENTRY' and files == [FILE] and high_detail
         return UnifiedIntakeResult(rows=[{
-            'company_name': 'Bisleri', 'date': '2026-12-24', 'invoice_number': 'MUMCIN270098706',
+            'company_name': 'Bisleri', 'date': '2026-12-24', 'invoice_number': invoice,
             'vehicle_number': 'mh 48 ag 8552', 'from_location': 'Vasai', 'to_location': 'Test destination',
             'customer_name': 'Test customer', 'revenue': 99999,
             'items': [{'description': '20 L jar', 'quantity': 5}, {'description': 'Water 1L', 'quantity': 12}],
@@ -22,7 +23,7 @@ def test_scan_uses_invoice_fields_and_classifies_quantities():
 
     cells = scan_invoice(FILE, extract, 'test-only', None, [])
     assert cells['Date'] == '2026-12-24'
-    assert cells['Invoice Number'] == 'MUMCIN270098706'
+    assert cells['Invoice Number'] == invoice
     assert cells['Vehicle Number'] == 'MH48AG8552'
     assert (cells['Case'], cells['Jar']) == (12, 5)
     assert cells['Revenue Freight'] is None
@@ -39,9 +40,76 @@ def test_invoice_batch_is_atomic_and_retryable_with_attached_evidence(tmp_path):
 
     save_invoice_batch(store, 'Vijay', 'batch-1', [payload('INV001'), payload('INV002')])
     save_invoice_batch(store, 'Vijay', 'batch-1', [payload('INV001'), payload('INV002')])
+    with pytest.raises(ValueError, match='exactly 12 characters'):
+        save_invoice_batch(store, 'Vijay', 'invalid-batch', [payload('INV003'), payload('TON123')])
     with pytest.raises(ValueError, match='already present'):
         save_invoice_batch(store, 'Vijay', 'batch-2', [payload('INV003'), payload('inv001')])
     rows, *_ = store.dashboard_snapshot(include_payments=False, include_logs=False)
     assert {row['invoice_number'] for row in rows} == {'INV001', 'INV002'}
     assert all(store.get_evidence(row['request_number'])['source_image'] == FILE['data'] for row in rows)
     assert invoice_conflicts(['inv-001', 'INV003', 'inv003'], rows) == {0, 2}
+
+
+@pytest.mark.parametrize(('invoice', 'expected_length'), [
+    ('TON12345678', 12), ('TON1234567890', 12), ('MUMCIN27009870', 15),
+    ('MUMCIN2700987069', 15), ('TON1234 6789', 12),
+    ('TON123456789', None), ('MUMCIN270098706', None),
+])
+def test_known_invoice_series_lengths(invoice, expected_length):
+    from src.vijay_invoice_batch import invoice_number_issue
+
+    issue = invoice_number_issue(invoice)
+    if expected_length:
+        assert f'exactly {expected_length} characters' in issue
+    else:
+        assert issue is None
+
+
+def test_duplicate_preview_can_be_corrected_and_document_id_survives(tmp_path, monkeypatch):
+    import json
+
+    from streamlit.testing.v1 import AppTest
+
+    from src.vijay_invoice_batch import DOCUMENT_ID, source_document_id
+
+    url = f"sqlite:///{tmp_path / 'duplicate-preview.db'}"
+    monkeypatch.setenv('DATABASE_URL', url)
+    monkeypatch.setattr('src.entry_drafts.entry_draft_bridge', lambda user: None)
+    store = RequestStore(url)
+    original = 'MUMCIN270098706'
+    corrected = 'MUMCIN270098707'
+    store.create({'created_by': 'Vijay', 'report_scope': 'DTR', 'trip_date': date(2026, 12, 24),
+                  'vehicle_number': 'MH48AG8552', 'invoice_number': original, 'status': 'Verified'})
+    app = AppTest.from_file('app.py', default_timeout=30)
+    app.session_state['authenticated'] = True
+    app.session_state['authenticated_user'] = 'Vijay'
+    app.session_state['vijay_invoice_batch'] = {
+        'id': 'test-duplicate-preview', 'files': [FILE], 'duplicate_names': [],
+        'items': [{'file': FILE, 'cells': {'Date': '2026-12-24', 'Invoice Number': original,
+                    'Vehicle Number': 'MH48AG8552', 'From': 'Vasai', 'To': 'Pune', 'Customer Name': 'Test consignee',
+                    'Revenue Freight': 4644, 'Branch': 'Pune', 'Own / Outside': 'Own'}}],
+    }
+    app.run()
+    new_entry = app.tabs[0]
+    assert any(c.value == 'Possible duplicate' for c in new_entry.caption)
+    assert next(b for b in new_entry.button if b.label == 'Save to Records').disabled
+    reference = source_document_id(FILE['data'])
+    assert any(reference in element.proto.body for element in new_entry.get('html'))
+    next(b for b in new_entry.button if b.label == 'Edit').click().run()
+    assert any(field.label == 'Invoice Number' for field in app.text_input)
+    from src.vijay_invoice_entry import validated_cells
+
+    cells = app.session_state['vijay_invoice_batch']['items'][0]['cells']
+    with pytest.raises(ValueError, match='exactly 12 characters'):
+        validated_cells({**cells, 'Invoice Number': 'TON123'})
+    cells['Invoice Number'] = corrected
+    app.run()
+    assert not app.exception
+    next(b for b in app.tabs[0].button if b.label == 'Save to Records').click().run()
+    assert not app.error
+    saved, *_ = store.dashboard_snapshot(include_payments=False, include_logs=False)
+    original_trip, = [row for row in saved if row['invoice_number'] == original]
+    corrected_trip, = [row for row in saved if row['invoice_number'] == corrected]
+    assert DOCUMENT_ID not in json.loads(original_trip['dtr_data'])
+    assert json.loads(corrected_trip['dtr_data'])[DOCUMENT_ID] == reference
+    assert store.get_evidence(corrected_trip['request_number'])['source_image'] == FILE['data']

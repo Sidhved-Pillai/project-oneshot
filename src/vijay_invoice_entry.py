@@ -1,6 +1,5 @@
 """New Entry invoice upload, cancellable processing, and editable review."""
 from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,7 +12,10 @@ from .number_format import format_inr
 from .report_design import REPORT_TABLE_CSS, pnl_table_html
 from .vehicle_normalization import canonical_vehicle_number
 from .vijay_freight import saved_customers
-from .vijay_invoice_batch import FIELDS, InvoiceScanReview, invoice_conflicts, save_invoice_batch, scan_invoice
+from .vijay_invoice_batch import (
+    FIELDS, InvoiceScanReview, invoice_conflicts, invoice_number_issue, save_invoice_batch,
+    scan_invoice, source_document_id,
+)
 from .vijay_lr_ui import _file_payload
 from .vijay_workbook import prepare_row
 
@@ -37,13 +39,14 @@ def reset_batch():
 
 def heading(title, description, badge=''):
     st.html(f'<div class="vi-hero"><div class="vi-art" aria-hidden="true"><i></i>'
-            f'<b>Bisleri<em>INVOICE</em></b>{badge}</div><h1>{title}</h1><p>{description}</p></div>')
+            f'<b>Bisleri</b><span class="vi-front">INVOICE</span>{badge}</div><h1>{title}</h1><p>{description}</p></div>')
 
 
 @st.dialog('Edit Trip')
 def edit_trip(item, branches):
-    if item.get('error'):
-        st.warning(item['error'])
+    issue = invoice_number_issue(item['cells'].get('Invoice Number')) or item.get('error')
+    if issue:
+        st.warning(issue)
     file = item['file']
     st.download_button('Download source invoice', file['data'], file['filename'],
                        mime=file['mime_type'], on_click='ignore')
@@ -82,6 +85,8 @@ def validated_cells(cells):
     missing = [label for label in REQUIRED if cells.get(label) in (None, '')]
     if missing:
         raise ValueError('Complete ' + ', '.join(missing) + '.')
+    if issue := invoice_number_issue(cells['Invoice Number']):
+        raise ValueError(issue)
     if not canonical_vehicle_number(cells['Vehicle Number']):
         raise ValueError('Enter a valid vehicle number.')
     return prepare_row({'cells': {**cells, 'Record Type': 'Trip', 'Company Name': 'Bisleri',
@@ -143,29 +148,34 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
             st.success(f'{count} trip records saved. Open Records to view them.')
         batch = st.session_state.get(STATE)
         if batch is None:
+            st.html('<span class="vi-upload-state" aria-hidden="true"></span>')
             heading('Upload Your Bisleri Invoices', 'Upload invoices, review the extracted trips, and save them to Records.')
             with st.container(border=True, key='vijay_invoice_drop'):
-                uploads = st.file_uploader('Upload Bisleri Invoices', type=['pdf', 'jpg', 'jpeg', 'png'],
-                                           accept_multiple_files=True, label_visibility='collapsed',
-                                           key='vijay_invoice_upload_' + st.session_state.get('vijay_invoice_upload_version', 'first'))
-                st.caption('PDF, JPG, PNG · Multiple files allowed · Up to 12 MB per file')
-                if st.button('Process Invoices', type='primary', icon=':material/upload:', disabled=not uploads):
+                upload_slot, support = st.columns([1, 2.4], vertical_alignment='center')
+                uploads = upload_slot.file_uploader(
+                    'Upload Bisleri Invoices', type=['pdf', 'jpg', 'jpeg', 'png'],
+                    accept_multiple_files=True, label_visibility='collapsed',
+                    key='vijay_invoice_upload_' + st.session_state.get('vijay_invoice_upload_version', 'first'),
+                )
+                support.html('<div class="vi-upload-support">Supports PDF, JPG, PNG <span>·</span> '
+                             'Multiple files allowed <small>Up to 12 MB per file</small></div>')
+                if uploads:
                     if not api_key:
                         st.error('Invoice scanning is temporarily unavailable. Please try again later.')
                         return
                     if len(uploads) > 100 or sum(upload.size for upload in uploads) > 96 * 1024**2:
                         st.error('Choose up to 100 invoices and 96 MB per batch.')
                         return
-                    files, duplicate_names, hashes = [], [], set()
+                    files, duplicate_names, identities = [], [], set()
                     try:
                         for upload in uploads:
                             file = _file_payload(upload)
-                            identity = sha256(file['data']).digest()
-                            if identity in hashes:
+                            identity = source_document_id(file['data'])
+                            if identity in identities:
                                 duplicate_names.append(file['filename'])
                             else:
-                                files.append(file)
-                                hashes.add(identity)
+                                files.append({**file, 'document_id': identity})
+                                identities.add(identity)
                     except ValueError as exc:
                         st.error(str(exc))
                         return
@@ -187,7 +197,7 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
             item['cells'].get('Invoice Number') if not item.get('excluded') else None for item in items
         ], existing)
         names = batch['duplicate_names'] + [items[i]['file']['filename'] for i in sorted(conflicts)]
-        active = [(i, item) for i, item in enumerate(items) if not item.get('excluded') and i not in conflicts]
+        active = [item for item in items if not item.get('excluded')]
         heading('Processing Completed', 'Review trip details and source invoices before saving.',
                 '<span class="vi-badge">✓</span>')
         for col, label, value in zip(st.columns(3), ('Invoices Processed', 'Trip Records for Review', 'Duplicates Found'),
@@ -198,15 +208,17 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
             title.subheader(f'Trip Records ({len(active)})')
             if names and duplicates.button(f'View Duplicates ({len(names)})'):
                 duplicate_details(names)
+            if conflicts:
+                st.warning('Edit the flagged invoice numbers or exclude duplicate trips before saving.')
             for index, item in enumerate(items):
-                if index in conflicts:
-                    continue
                 cells = item['cells']
                 try:
                     validated_cells(cells)
                     status = 'Ready'
                 except ValueError:
                     status = 'Review required'
+                if index in conflicts:
+                    status = 'Possible duplicate'
                 if item.get('excluded'):
                     status = 'Excluded'
                 freight = cells.get('Revenue Freight')
@@ -220,14 +232,16 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
                     'Case': '—' if cells.get('Case') is None else f"{cells['Case']:g}",
                     'Jar': '—' if cells.get('Jar') is None else f"{cells['Jar']:g}",
                     'Freight Charge': format_inr(freight) if freight not in ('', None) else '—',
-                    'Document ID': item['file']['filename'],
+                    'Document ID': item['file'].get('document_id') or source_document_id(item['file']['data']),
                 }
                 details, action = st.columns([8, 1], vertical_alignment='center')
                 details.html(f'<style>{REPORT_TABLE_CSS}</style>' +
                              pnl_table_html(pd.DataFrame([info]), 'Trip preview'))
-                if action.button('Edit', icon=':material/edit:', key=f'vijay_invoice_edit_{index}'):
+                if action.button('Edit', icon=':material/edit:', key=f'vijay_invoice_edit_{batch["id"]}_{index}'):
                     edit_trip(item, tuple(branches))
                 action.caption(status)
+                if (issue := invoice_number_issue(cells.get('Invoice Number'))) and not item.get('excluded'):
+                    details.caption(issue)
                 if action.checkbox('Exclude', value=item.get('excluded', False),
                                    key=f'vijay_invoice_exclude_{batch["id"]}_{index}') != item.get('excluded', False):
                     item['excluded'] = not item.get('excluded', False)
@@ -235,9 +249,9 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
         _, replace, save = st.columns([3, 2, 1.6])
         if replace.button('Remove and Add New File', icon=':material/refresh:'):
             confirm_replace()
-        if save.button('Save to Records', type='primary', icon=':material/check:', disabled=not active):
+        if save.button('Save to Records', type='primary', icon=':material/check:', disabled=not active or bool(conflicts)):
             try:
-                records = [make_payload(validated_cells(item['cells']), item['file']) for _, item in active]
+                records = [make_payload(validated_cells(item['cells']), item['file']) for item in active]
                 save_invoice_batch(store, owner, batch['id'], records)
             except ValueError as exc:
                 st.error(str(exc))
