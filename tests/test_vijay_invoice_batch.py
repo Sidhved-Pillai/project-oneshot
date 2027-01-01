@@ -89,13 +89,22 @@ def test_duplicate_preview_can_be_corrected_and_document_id_survives(tmp_path, m
                     'Vehicle Number': 'MH48AG8552', 'From': 'Vasai', 'To': 'Pune', 'Customer Name': 'Test consignee',
                     'Revenue Freight': 4644, 'Case': 120, 'Jar': 0, 'Branch': 'Pune', 'Own / Outside': 'Own'}}],
     }
+    event = {}
+    rendered = {}
+
+    def review_table(**kwargs):
+        rendered.update(kwargs)
+        return event or None
+
+    monkeypatch.setattr('src.vijay_invoice_entry._review_table', review_table)
     app.run()
     new_entry = app.tabs[0]
-    assert any(c.value == 'Possible duplicate' for c in new_entry.caption)
+    assert rendered['rows'][0]['status'] == 'Possible duplicate'
     assert next(b for b in new_entry.button if b.label == 'Save to Records').disabled
     reference = source_document_id(FILE['data'])
-    assert any(reference in element.proto.body for element in new_entry.get('html'))
-    next(b for b in new_entry.button if b.label == 'Edit').click().run()
+    assert rendered['rows'][0]['document'] == reference
+    event.update(action='edit', index=0, nonce='open-test-trip')
+    app.run()
     assert any(field.label == 'Invoice Number' for field in app.text_input)
     from src.vijay_invoice_entry import validated_cells
 

@@ -1,10 +1,10 @@
 """New Entry invoice upload, cancellable processing, and editable review."""
 from concurrent.futures import ThreadPoolExecutor
-from html import escape
 from pathlib import Path
 from uuid import uuid4
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 from .branch_names import canonical_branch
 from .entry_duplicates import trip_data
@@ -19,6 +19,10 @@ from .vijay_invoice_batch import (
 )
 from .vijay_lr_ui import _file_payload
 from .vijay_workbook import prepare_row
+
+_review_table = components.declare_component(
+    'vijay_invoice_review', path=str(Path(__file__).with_name('vijay_invoice_review_component')),
+)
 
 STATE = 'vijay_invoice_batch'
 NUMERIC = {'Case', 'Jar', 'Revenue Freight'}
@@ -44,9 +48,9 @@ def heading(title, description, badge=''):
 
 
 @st.dialog('Edit Trip')
-def edit_trip(item, branches):
+def edit_trip(item, branches, issue=""):
     st.html('<span class="vi-edit-dialog" hidden></span>')
-    issue = invoice_number_issue(item['cells'].get('Invoice Number')) or item.get('error')
+    issue = item.get('error') or issue
     if issue:
         st.warning(issue)
     file = item['file']
@@ -226,59 +230,44 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
                 duplicate_details(names)
             if conflicts:
                 st.warning('Edit the flagged invoice numbers or exclude duplicate trips before saving.')
-            header = st.container(key='vi_table_header')
-            columns = ('#', 'Date', 'Invoice No.', 'Vehicle No.', 'From – To', 'Customer Name',
-                       'Vehicle Type', 'Case', 'Jar', 'Freight Charge (₹)', 'Document ID')
-            labels, actions = header.columns([8, 1.15], vertical_alignment='center')
-            labels.html('<div class="vi-table-labels">' + ''.join(f'<span>{label}</span>' for label in columns) + '</div>')
-            actions.html('<div class="vi-action-label">Actions</div>')
+            preview, issues = [], {}
             for index, item in enumerate(items):
                 cells = item['cells']
                 issue = ''
                 try:
                     validated_cells(cells)
-                    status = 'Ready'
                 except ValueError as exc:
-                    status, issue = 'Review required', str(exc)
-                if index in conflicts:
-                    status = 'Possible duplicate'
-                if item.get('excluded'):
-                    status = 'Excluded'
+                    issue = str(exc)
+                issues[index] = issue
                 freight = cells.get('Revenue Freight')
                 day = parse_dtr_date(cells.get('Date'))
-                info = {
-                    '#': index + 1,
-                    'Date': day.strftime('%d %b %Y') if day else (cells.get('Date') or '—'),
-                    'Invoice No.': cells.get('Invoice Number') or '—',
-                    'Vehicle No.': cells.get('Vehicle Number') or '—',
-                    'From – To': f"{cells.get('From') or '—'} → {cells.get('To') or '—'}",
-                    'Customer Name': cells.get('Customer Name') or '—',
-                    'Vehicle Type': cells.get('Vehicle Capacity') or '—',
-                    'Case': '—' if cells.get('Case') is None else f"{cells['Case']:g}",
-                    'Jar': '—' if cells.get('Jar') is None else f"{cells['Jar']:g}",
-                    'Freight Charge (₹)': format_inr(freight) if freight not in ('', None) else '—',
-                    'Document ID': item['file'].get('document_id') or source_document_id(item['file']['data']),
-                }
-                row = st.container(key=f'vi_trip_{index}')
-                details, action = row.columns([8, 1.15], vertical_alignment='center')
-                document = escape(info.pop('Document ID'), quote=True)
-                cells_html = ''.join(
-                    f'<div><dt>{escape(label)}</dt><dd title="{escape(str(value), quote=True)}">{escape(str(value))}</dd></div>'
-                    for label, value in info.items()
-                )
-                cells_html += f'<div><dt>Document ID</dt><dd><span class="vi-document" title="{document}">{document[:16]}…</span></dd></div>'
-                details.html(f'<dl class="vi-trip-details" aria-label="Trip preview">{cells_html}</dl>')
-                row_actions = action.container(key=f'vi_actions_{index}', horizontal=True, vertical_alignment='center')
-                if row_actions.button('Edit', icon=':material/edit:', key=f'vijay_invoice_edit_{batch["id"]}_{index}'):
-                    edit_trip(item, tuple(branches))
-                if status != 'Ready':
-                    action.caption(status)
-                if issue and not item.get('excluded'):
-                    details.caption(issue)
-                if row_actions.checkbox('Exclude', value=item.get('excluded', False),
-                                   key=f'vijay_invoice_exclude_{batch["id"]}_{index}') != item.get('excluded', False):
-                    item['excluded'] = not item.get('excluded', False)
-                    st.rerun()
+                preview.append({
+                    'index': index,
+                    'date': day.strftime('%d %b %Y') if day else (cells.get('Date') or '—'),
+                    'invoice': cells.get('Invoice Number') or '—',
+                    'vehicle': cells.get('Vehicle Number') or '—',
+                    'route': f"{cells.get('From') or '—'} → {cells.get('To') or '—'}",
+                    'customer': cells.get('Customer Name') or '—',
+                    'capacity': cells.get('Vehicle Capacity') or '—',
+                    'cases': '—' if cells.get('Case') is None else f"{cells['Case']:g}",
+                    'jars': '—' if cells.get('Jar') is None else f"{cells['Jar']:g}",
+                    'freight': format_inr(freight, 0 if float(freight).is_integer() else 2)
+                    if freight not in ('', None) else '—',
+                    'document': item['file'].get('document_id') or source_document_id(item['file']['data']),
+                    'status': 'Possible duplicate' if index in conflicts else 'Review required' if issue else '',
+                    'excluded': bool(item.get('excluded')),
+                })
+            event = _review_table(rows=preview, key=f'vi_review_{batch["id"]}', default=None)
+            if isinstance(event, dict):
+                index, nonce = event.get('index'), event.get('nonce')
+                if (type(index) is int and 0 <= index < len(items) and isinstance(nonce, str)
+                        and 0 < len(nonce) <= 64 and nonce != batch.get('review_action')):
+                    batch['review_action'] = nonce
+                    if event.get('action') == 'edit':
+                        edit_trip(items[index], tuple(branches), issues[index])
+                    elif event.get('action') == 'exclude' and type(event.get('excluded')) is bool:
+                        items[index]['excluded'] = event['excluded']
+                        st.rerun()
         controls = st.container(key='vi_preview_controls')
         replace, save = controls.columns([1, 1])
         if replace.button('Remove and Add New File', icon=':material/refresh:', width='stretch'):

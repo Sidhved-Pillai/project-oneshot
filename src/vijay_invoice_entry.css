@@ -142,26 +142,7 @@ border-radius:12px;background:#fff;transform:rotate(-8deg);box-shadow:0 8px 18px
 }
 
 .st-key-vijay_invoice_entry {width:100%}
-.vi-trip-details {
-    display:grid;
-    grid-template-columns:repeat(3,minmax(0,1fr)) 1.35fr 1.15fr repeat(3,minmax(0,.65fr)) 1fr 1.5fr;
-    margin:0;
-    border:1px solid #d5e3fd;
-    border-radius:12px;
-    overflow:hidden;
-    font-size:13px;
-}
-.vi-trip-details dt,.vi-trip-details dd {padding:8px;margin:0;overflow-wrap:anywhere}
-.vi-trip-details dt {background:#e3ecff;font-weight:750}
-.vi-trip-details dd {background:#fff9}
-.vi-trip-details > div:last-child dd {font-family:monospace;font-size:11px}
 .st-key-vi_preview_controls {max-width:560px;margin-left:auto}
-@media(max-width:1050px) {
-    .vi-trip-details {grid-template-columns:repeat(3,minmax(0,1fr));padding:9px;gap:6px;background:#f8faff}
-    .vi-trip-details dt {font-size:11px;color:#405478}
-    .vi-trip-details dt,.vi-trip-details dd {background:none;padding:2px 4px}
-    .vi-trip-details > div:last-child {grid-column:1/-1}
-}
 @media(max-width:700px) {
     .st-key-vijay_invoice_entry,.st-key-vijay_invoice_entry:has(.vi-upload-state) {padding:14px 10px 26px;min-height:0}
     .st-key-vijay_invoice_entry .vi-hero {margin:6px 0 14px}
@@ -175,10 +156,6 @@ border-radius:12px;background:#fff;transform:rotate(-8deg);box-shadow:0 8px 18px
     .st-key-vi_metrics [data-testid="stMetricLabel"] p {font-size:11px;white-space:normal}
     .st-key-vi_metrics [data-testid="stMetricValue"] {font-size:22px}
     .st-key-vijay_invoice_preview {padding:9px}
-    [class*="st-key-vi_trip_"] > [data-testid="stVerticalBlock"] > [data-testid="stHorizontalBlock"] {flex-wrap:wrap;gap:8px}
-    [class*="st-key-vi_trip_"] [data-testid="stColumn"] {flex:1 0 100%;width:100%!important;min-width:0!important}
-    [class*="st-key-vi_trip_"] [data-testid="stButton"] button {width:100%}
-    .vi-trip-details {grid-template-columns:repeat(2,minmax(0,1fr))}
     [data-testid="stDialog"]:has(.vi-edit-dialog) [role="dialog"] {width:calc(100vw - 20px);max-width:none}
     [data-testid="stDialog"]:has(.vi-edit-dialog) :is(input,[data-baseweb="select"]) {font-size:16px}
     [data-testid="stDialog"]:has(.vi-edit-dialog) button {min-height:44px}
@@ -219,22 +196,7 @@ border-radius:12px;background:#fff;transform:rotate(-8deg);box-shadow:0 8px 18px
 .st-key-vi_cancel [data-testid="stButton"] {display:flex;justify-content:center}
 .st-key-vi_cancel button {border:1px solid #d62b38;color:#c91728;background:#fff0f1;min-height:46px;padding-inline:24px}
 .st-key-vijay_invoice_entry:has(.vi-processing-state) [data-stale="true"] {opacity:1!important}
-.st-key-vi_table_header,.st-key-vijay_invoice_preview [class*="st-key-vi_trip_"] {width:100%}
-.vi-document {display:inline-block;background:#e0ecff;color:#16396a;border-radius:9px;padding:4px 6px;white-space:nowrap;font:11px monospace}
 @media(min-width:1051px){
-    .vi-table-labels,.vi-trip-details {display:grid;grid-template-columns:.25fr .85fr 1.35fr 1fr 1.35fr 1.25fr .72fr .42fr .42fr .95fr 1.12fr}
-    .vi-table-labels,.vi-action-label {background:#dce8fd;color:#0b143e;font-size:12px;font-weight:800;padding:9px 4px;border-radius:9px}
-    .vi-table-labels span {padding-inline:5px}
-    .vi-action-label {text-align:center}
-    .vi-trip-details {background:transparent;border:0;border-bottom:1px solid #d5e3fd;border-radius:0;align-items:center}
-    .vi-trip-details div {min-width:0}
-    .vi-trip-details dt {display:none}
-    .vi-trip-details dd {background:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:8px 5px}
-    .st-key-vijay_invoice_preview [data-testid="stVerticalBlock"]:has(> .st-key-vi_table_header) {gap:4px}
-}
-@media(max-width:1050px){
-    .st-key-vi_table_header {display:none}
-    .vi-trip-details > div:nth-child(1) {display:none}
 }
 @media(max-width:600px){
     .vi-batch-stats {font-size:11px}
@@ -246,11 +208,4 @@ border-radius:12px;background:#fff;transform:rotate(-8deg);box-shadow:0 8px 18px
 .st-key-vijay_invoice_entry:has(.vi-review-state) .vi-hero p {margin:8px 0}
 @media(min-width:1051px){
     .st-key-vijay_invoice_entry:has(.vi-review-state) .vi-art {height:136px;transform:scale(.91)}
-    [class*="st-key-vi_actions_"] {gap:5px!important}
-    [class*="st-key-vi_actions_"] button {min-height:31px;padding:3px 8px;border-radius:8px;border-color:#b5c8ef}
-    [class*="st-key-vi_actions_"] :is(button,label) p {font-size:12px}
-    [class*="st-key-vi_actions_"] button [data-testid="stIconMaterial"] {font-size:15px}
-}
-@media(max-width:1050px){
-    [class*="st-key-vi_actions_"] [data-testid="stButton"] button {width:auto}
 }
