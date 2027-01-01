@@ -42,8 +42,11 @@ def scanner_pool():
 def reset_batch():
     st.session_state['vi_draft_loaded'] = True
     batch = st.session_state.pop(STATE, None)
-    if batch and batch.get('future'):
-        batch['future'].cancel()
+    if batch:
+        for future in batch.get('futures', {}).values():
+            future.cancel()
+        if batch.get('future'):
+            batch['future'].cancel()
     st.session_state['vijay_invoice_upload_version'] = uuid4().hex
 
 
@@ -134,7 +137,7 @@ def batch_stats(items):
 
 
 @st.fragment(run_every=0.8)
-def processing(store, batch, extract, api_key, model, customers, branches):
+def processing(store, batch, extract, api_key, model, customers, branches, economical):
     total = len(batch['files'])
     done = len(batch['items'])
     percent = round(100 * done / total)
@@ -147,33 +150,51 @@ def processing(store, batch, extract, api_key, model, customers, branches):
         if discard_batch(store, batch):
             st.rerun()
         return
-    future = batch.get('future')
-    if future is None:
-        batch['future'] = scanner_pool().submit(scan_invoice, batch['files'][done], extract,
-                                                api_key, model, customers)
-    elif future.done():
+    if not api_key:
+        st.warning('Invoice scanning is unavailable until the scanner key is configured.')
+        return
+    futures = batch.setdefault('futures', {})
+    if previous := batch.pop('future', None):
+        futures[done] = previous
+    if batch.get('draft_conflict'):
+        st.error(batch['draft_conflict'])
+        return
+    window = 3 if economical else 1
+    for index in range(done, min(done + window, total)):
+        if index not in futures:
+            futures[index] = scanner_pool().submit(
+                scan_invoice, batch['files'][index], extract, api_key, model, customers, reread=not economical,
+            )
+    completed = list(batch['items'])
+    for index in range(done, min(done + window, total)):
+        future = futures[index]
+        if not future.done():
+            break
         error = ''
         try:
             cells = future.result()
         except InvoiceScanReview as exc:
             cells, error = {}, str(exc)
         except Exception:
-            cells, error = {}, 'Scanning failed. Review the source and enter trip details or remove this invoice.'
+            cells, error = {}, 'Scanning failed. Review the source and enter trip details or replace this batch.'
         branch = canonical_branch(cells.get('Branch'))
         cells['Branch'] = branch if branch in branches else (branches[0] if len(branches) == 1 else '')
-        try:
-            checkpoint_invoice_draft(store, batch, [
-                *batch['items'], {'file': batch['files'][done], 'cells': cells, 'error': error},
-            ])
-        except DraftChanged as exc:
-            st.error(str(exc))
-            return
-        except (SQLAlchemyError, ValueError):
-            st.error('Could not save scan progress. Retrying…')
-            return
-        batch['future'] = None
-        if done + 1 == total:
-            st.rerun()
+        completed.append({'file': batch['files'][index], 'cells': cells, 'error': error})
+    if len(completed) == done:
+        return
+    try:
+        checkpoint_invoice_draft(store, batch, completed)
+    except DraftChanged as exc:
+        batch['draft_conflict'] = str(exc)
+        st.error(str(exc))
+        return
+    except (SQLAlchemyError, ValueError):
+        st.error('Could not save scan progress. Retrying…')
+        return
+    for index in range(done, len(completed)):
+        del futures[index]
+    if len(completed) == total:
+        st.rerun()
 
 
 @st.dialog('Duplicate invoices')
@@ -190,7 +211,7 @@ def confirm_replace(store, batch):
 
 
 @st.fragment
-def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, make_payload):
+def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, make_payload, *, economical=False):
     st.html(Path(__file__).with_name('vijay_invoice_entry.css'))
     with st.container(key='vijay_invoice_entry'):
         if count := st.session_state.pop('vijay_invoice_saved', None):
@@ -259,7 +280,7 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
             st.html('<span class="vi-processing-state" hidden></span>')
             heading('Processing Invoices', 'Scanning and creating trip previews from your Bisleri invoices…',
                     '<span class="vi-badge vi-spin"></span>')
-            processing(store, batch, extract, api_key, model, saved_customers(rows), tuple(branches))
+            processing(store, batch, extract, api_key, model, saved_customers(rows), tuple(branches), economical)
             return
         existing = []
         for row in rows:

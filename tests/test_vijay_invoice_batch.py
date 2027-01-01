@@ -195,3 +195,36 @@ def test_invoice_draft_restores_sources_and_edits_and_only_clears_on_success(tmp
     assert load_invoice_draft(fresh_store) is None
     saved, = store.dashboard_snapshot(include_payments=False)[0]
     assert store.get_evidence(saved['request_number'])['source_image'] == file['data']
+
+
+def test_vijay_phone_scanner_reuses_a_read_and_flags_quantity_mismatch(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from src import vijay_phone_scanner as scanner
+
+    calls = []
+    response = scanner.InvoiceRead(rows=[scanner.Invoice(
+        invoice_number='MUMCIN270098706', company_name='Bisleri', date='2026-12-24',
+        vehicle_number='MH48AG8552', from_location='Vasai', to_location='Pune',
+        printed_qty_total=90, items=[scanner.Product(description='Water 20LTR', qty=6)],
+    )])
+
+    def generate_content(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(text=response.model_dump_json())
+
+    def client(**kwargs):
+        assert kwargs['api_key'] == 'test-vijay-key'
+        assert kwargs['http_options'].retry_options.attempts == 1
+        return nullcontext(SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)))
+
+    monkeypatch.setattr(scanner.genai, 'Client', client)
+    scanner._read_once.clear()
+    for _ in range(2):
+        cells = scan_invoice(FILE, scanner.read_vijay_invoice, 'test-vijay-key', None, [], reread=False)
+        assert cells['Invoice Number'] == 'MUMCIN270098706'
+        assert cells['Case'] is None and cells['Jar'] is None
+    assert len(calls) == 1
+    assert calls[0]['config'].thinking_config.thinking_budget == 0
+    scanner._read_once.clear()

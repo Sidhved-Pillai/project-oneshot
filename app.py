@@ -2467,8 +2467,15 @@ if new_tab is not None:
                 payload.update(file_values([file]))
                 return payload
 
+            economical = str(secret("VIJAY_INVOICE_SCANNER_ENABLED") or "").lower() in {"1", "true", "yes"}
+            if economical:
+                from src.vijay_phone_scanner import read_vijay_invoice
+
             render_invoice_entry(store, current_user, normalization_rows, BRANCHES,
-                                 extract_intake, secret("GEMINI_API_KEY"), secret("GEMINI_MODEL"), invoice_payload)
+                read_vijay_invoice if economical else extract_intake,
+                secret("VIJAY_GEMINI_API_KEY") if economical else secret("GEMINI_API_KEY"),
+                secret("GEMINI_MODEL"), invoice_payload, economical=economical,
+            )
         else:
             render_new_entry()
 

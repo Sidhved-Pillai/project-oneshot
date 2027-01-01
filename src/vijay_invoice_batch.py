@@ -69,7 +69,7 @@ class InvoiceScanReview(ValueError):
     pass
 
 
-def scan_invoice(file, extract, api_key, model, customers):
+def scan_invoice(file, extract, api_key, model, customers, *, reread=True):
     result, _ = extract(
         api_key, 'ENTRY',
         SCAN_INSTRUCTIONS,
@@ -100,7 +100,7 @@ def scan_invoice(file, extract, api_key, model, customers):
         missing.append('items')
     if not invoice or invoice_number_issue(invoice):
         missing.append('invoice_number')
-    if missing:
+    if missing and reread:
         try:
             recovered, _ = extract(
                 api_key, 'ENTRY', SCAN_INSTRUCTIONS +

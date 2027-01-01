@@ -28,6 +28,8 @@ The web app is protected by a special-member access code before any operational 
 
 The extraction model is cost-capped to stable `gemini-3.1-flash-lite`, with `gemini-2.5-flash-lite` as its only fallback. A `GEMINI_MODEL` secret is honored only when it names one of those approved low-cost models. Evidence uses medium media resolution with thinking disabled/minimized, byte-identical files are sent once per request, and authentication, quota, content, and parsing errors are never retried against another model.
 
+Vijay's dedicated invoice reader is opt-in. Set `VIJAY_GEMINI_API_KEY` in Streamlit Secrets using a key authorized for Vijay's scanner. Set `VIJAY_INVOICE_SCANNER_ENABLED` to `true` after comparing the existing and dedicated readers on the same representative invoices for accuracy, runtime, and Gemini usage. Pilot with both routes using the same model. Run cold-cache and repeat-upload comparisons separately. The dedicated reader uses Vijay's key exclusively, makes one Gemini request per uncached invoice, and runs up to three reads in parallel per batch. Other members continue to use `GEMINI_API_KEY`.
+
 ## Persistent storage
 
 Local development uses `data/project_oneshot.db` (SQLite), which survives local app restarts. Streamlit Community Cloud's filesystem is temporary, so production must use hosted PostgreSQL. Create a PostgreSQL database (for example Neon or Supabase) and add this in the app's Streamlit Secrets:
