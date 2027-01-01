@@ -1,0 +1,19 @@
+/* Use the available shell width on Vijay's two redesigned tabs. */
+.block-container:has(.stTabs [data-testid="stTab"]:nth-child(-n+2)[aria-selected="true"]) {
+    width:100%;
+    max-width:none!important;
+    padding-inline:clamp(12px,2.3vw,42px)!important;
+}
+.stTabs [data-baseweb="tab-panel"] iframe[title*="vijay_additional_payment"],
+iframe[title*="vijay_additional_payment"] {display:block;width:100%;background:transparent}
+@media(min-width:751px){
+    .block-container:has(.stTabs [data-testid="stTab"]:nth-child(-n+2)[aria-selected="true"]) {
+        padding-top:96px!important;
+    }
+}
+@media(max-width:750px){
+    .stTabs [data-baseweb="tab-list"] {right:10px!important;left:10px!important}
+}
+@media(min-width:751px) and (max-width:1050px){
+    .stTabs [data-baseweb="tab-list"] {left:235px!important;right:225px!important}
+}

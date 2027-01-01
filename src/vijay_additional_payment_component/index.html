@@ -5,11 +5,71 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Oneshot · Additional Payment</title>
 <style>
-*{box-sizing:border-box}body{margin:0;font:16px "Arial",sans-serif;color:#0b123c;background:radial-gradient(ellipse at 35% 48%,#f7f9fe,#e6effd);position:relative;padding-bottom:30px}body:after,body:before{content:"";position:absolute;z-index:-1;bottom:0;left:0;right:0;height:130px;pointer-events:none;background:#dce9fc;clip-path:polygon(0 20%,8% 37%,23% 84%,34% 100%,52% 96%,63% 66%,71% 51%,84% 74%,94% 58%,100% 40%,100% 100%,0 100%)}body:before{background:#cfdef7;opacity:.48;clip-path:polygon(0 100%,8% 76%,16% 62%,24% 66%,38% 100%,73% 100%,91% 78%,100% 55%,100% 100%)}.title,.panel-head,.actions{display:flex;align-items:center;gap:13px}main{margin:auto;padding:24px clamp(12px,2vw,28px);max-width:1700px}.title{gap:22px;margin:0 15px 29px}.title-icon{background:#d7e6fc;color:#006aff;border-radius:20px;display:grid;place-items:center;width:81px;height:81px;flex:none}.title-icon svg{width:44px;height:44px}svg{width:22px;height:22px;vertical-align:middle;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}h1{font-size:clamp(27px,3vw,36px);letter-spacing:-.035em;margin:0 0 6px}p{margin:0;line-height:1.4}.panel{background:#f9fbffca;border:1px solid #b9d0fb;border-radius:20px;padding:15px;margin-bottom:22px;box-shadow:inset 0 2px #fff,0 7px 20px #365b9220}h2{font-size:22px;letter-spacing:-.025em;margin:0;display:flex;gap:11px;align-items:center}.filters{padding:16px 20px 24px}.filters form{display:grid;grid-template-columns:repeat(6,minmax(0,1fr)) minmax(115px,.74fr);align-items:end;gap:16px;margin-top:15px}label{display:grid;gap:8px;font-size:15px;font-weight:750}input,select{border:1px solid #c7d0e4;background:#fbfcff;color:inherit;border-radius:11px;width:100%;min-width:0;padding:11px;font:inherit;min-height:45px}input[type=checkbox]{appearance:auto;accent-color:#0671ff;width:20px;height:20px;min-height:0;margin:0;vertical-align:middle}button{cursor:pointer;padding:11px 15px;border:1px solid transparent;border-radius:13px;font:700 15px Arial;color:inherit;background:#eff4ff;white-space:nowrap}button:hover{filter:brightness(.96)}button:active{filter:brightness(.87)}button:disabled{cursor:default}.blue,.green,.orange{color:white;background:#0874ff}.green,.orange{font-size:16px;border-radius:19px;padding:11px 20px;box-shadow:0 4px 9px #365b9224}.green{background:linear-gradient(#33b13a,#19952b)}.orange{background:linear-gradient(#ff9726,#f5750b)}.panel-head{justify-content:space-between;flex-wrap:wrap;margin:8px 0 16px}.panel-head .label{display:flex;flex-wrap:wrap;gap:16px;align-items:center}.panel-head h2 svg{color:#006aff;width:31px;height:31px}.panel-head p{font-size:14px}.table{overflow:auto;border-radius:16px}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap;font-size:14px}th{background:#dce7fb;height:57px;font-weight:800}td,th{padding:10px 8px;border-bottom:1px solid #cdddff}th:first-child,td:first-child{padding-left:16px}tbody tr{background:#f9fbff80}tbody tr:has(:checked){background:#eaf2ff}td.money,th.money{text-align:center}.pill{background:#d7f2d6;color:#11601c;border-radius:999px;font-weight:800;padding:7px 10px}.row-actions{display:flex;justify-content:center;gap:8px}.row-actions button{padding:7px 9px;font-size:13px;border-radius:12px;display:inline-flex;gap:6px;align-items:center}.row-actions svg{width:17px;height:17px}.unloading{color:#005ed9;background:#e5f0ff;border-color:#bed8ff}.toll{color:#6922ce;background:#f0e6ff;border-color:#d8c0ff}.empty{text-align:center;padding:26px}.feedback{color:#235da1;margin:0;font-size:14px}.feedback:empty{display:none}dialog{color:inherit;border:1px solid #bfd2f9;border-radius:22px;background:#f8faff;width:min(620px,95vw);padding:24px;box-shadow:0 20px 80px #14357350}dialog::backdrop{background:#10264e5e}dialog .panel-head{margin-top:0}dialog .actions{justify-content:flex-end;margin-top:18px}dialog label{margin:16px 0}dialog table th{height:auto}dialog .table{max-height:260px}dialog .close{background:transparent;font-size:20px;padding:4px 10px}@media(max-width:980px){.filters form{grid-template-columns:repeat(3,minmax(0,1fr))}table{min-width:1050px}dialog table{min-width:0}}@media(max-width:520px){main{padding-top:25px}.filters form{grid-template-columns:repeat(2,minmax(0,1fr))}.title{margin-left:0;gap:12px}.title-icon{width:58px;height:58px}.title-icon svg{width:33px;height:33px}.actions{flex-wrap:wrap}.green,.orange{padding:10px 12px}}
+*{box-sizing:border-box}body{margin:0;font:16px Arial,sans-serif;color:#0b123c;background:transparent}.title,.panel-head,.actions{display:flex;align-items:center;gap:13px}main{width:100%;padding:12px 2px 18px}.title{gap:22px;margin:0 15px 29px}.title-icon{background:#d7e6fc;color:#006aff;border-radius:20px;display:grid;place-items:center;width:81px;height:81px;flex:none}.title-icon svg{width:44px;height:44px}svg{width:22px;height:22px;vertical-align:middle;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}h1{font-size:clamp(27px,3vw,36px);letter-spacing:-.035em;margin:0 0 6px}p{margin:0;line-height:1.4}.panel{background:#f9fbffca;border:1px solid #b9d0fb;border-radius:20px;padding:15px;margin-bottom:22px;box-shadow:inset 0 2px #fff,0 7px 20px #365b9220}h2{font-size:22px;letter-spacing:-.025em;margin:0;display:flex;gap:11px;align-items:center}.filters{padding:16px 20px 24px}.filters form{display:grid;grid-template-columns:repeat(6,minmax(0,1fr)) minmax(115px,.74fr);align-items:end;gap:clamp(10px,1.1vw,17px);margin-top:15px}label{display:grid;gap:8px;font-size:15px;font-weight:750}input,select{border:1px solid #c7d0e4;background:#fbfcff;color:inherit;border-radius:11px;width:100%;min-width:0;padding:11px;font:inherit;min-height:45px}input[type=checkbox]{appearance:auto;accent-color:#0671ff;width:20px;height:20px;min-height:0;margin:0;vertical-align:middle}button{cursor:pointer;padding:11px 15px;border:1px solid transparent;border-radius:13px;font:700 15px Arial;color:inherit;background:#eff4ff;white-space:nowrap}button:hover{filter:brightness(.96)}button:active{filter:brightness(.87)}button:disabled{cursor:default}.blue,.green,.orange{color:white;background:#0874ff}.green,.orange{font-size:16px;border-radius:19px;padding:11px 20px;box-shadow:0 4px 9px #365b9224}.green{background:linear-gradient(#33b13a,#19952b)}.orange{background:linear-gradient(#ff9726,#f5750b)}.panel-head{justify-content:space-between;flex-wrap:wrap;margin:8px 0 16px}.panel-head .label{display:flex;flex-wrap:wrap;gap:16px;align-items:center}.panel-head h2 svg{color:#006aff;width:31px;height:31px}.panel-head p{font-size:14px}.table{overflow:auto;border-radius:16px}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap;font-size:14px}th{background:#dce7fb;height:57px;font-weight:800}td,th{padding:10px 8px;border-bottom:1px solid #cdddff}th:first-child,td:first-child{padding-left:16px}tbody tr{background:#f9fbff80}tbody tr:has(:checked){background:#eaf2ff}td.money,th.money{text-align:center}.pill{background:#d7f2d6;color:#11601c;border-radius:999px;font-weight:800;padding:7px 10px}.row-actions{display:flex;justify-content:center;gap:8px}.row-actions button{padding:7px 9px;font-size:13px;border-radius:12px;display:inline-flex;gap:6px;align-items:center}.row-actions svg{width:17px;height:17px}.unloading{color:#005ed9;background:#e5f0ff;border-color:#bed8ff}.toll{color:#6922ce;background:#f0e6ff;border-color:#d8c0ff}.empty{text-align:center;padding:26px}.feedback{color:#235da1;margin:0;font-size:14px}.feedback:empty{display:none}dialog{color:inherit;border:1px solid #bfd2f9;border-radius:22px;background:#f8faff;width:min(620px,95vw);padding:24px;box-shadow:0 20px 80px #14357350}dialog::backdrop{background:#10264e5e}dialog .panel-head{margin-top:0}dialog .actions{justify-content:flex-end;margin-top:18px}dialog label{margin:16px 0}dialog table th{height:auto}dialog .table{max-height:260px}dialog .close{background:transparent;font-size:20px;padding:4px 10px}
 
 .pagination{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-top:12px;font-size:13px}
 .pagination[hidden]{display:none}.pagination button{padding:6px 8px;font-size:13px}
 button:disabled{opacity:.55}.feedback{margin-top:12px}.feedback[data-error="true"]{color:#9b2631}
+
+/* Normalize native controls, including the shorter macOS and iOS selects. */
+.filters :is(input,select,button) {height:46px;min-height:46px;border-radius:11px;font-size:16px}
+.filters :is(input,select) {appearance:none;-webkit-appearance:none;display:block;padding:0 11px}
+.filters input[type="date"]::-webkit-date-and-time-value {text-align:left}
+.filters select {
+    padding-right:30px;
+    background:#fbfcff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='m3 5 4 4 4-4' fill='none' stroke='%230b123c' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 10px center;
+    text-overflow:ellipsis;
+}
+.filters #apply {padding-inline:8px}
+.select-all {display:inline-flex;align-items:center;gap:8px}
+.select-all span {display:none}
+@media(min-width:1101px){
+    .trip-table table {min-width:1050px}
+}
+@media(max-width:1100px){
+    .filters form {grid-template-columns:repeat(3,minmax(0,1fr))}
+    .filters #apply {grid-column:1/-1}
+    .trip-table table,.trip-table tbody,.trip-table thead {display:block;min-width:0;white-space:normal}
+    .trip-table thead tr {display:block}
+    .trip-table thead th:not(:first-child) {display:none}
+    .trip-table thead th:first-child {display:block;height:auto;padding:10px 12px;border-radius:10px}
+    .select-all span {display:inline}
+    .trip-table tbody {display:grid;gap:10px;padding-block:10px}
+    .trip-table tbody tr {
+        display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;
+        border:1px solid #cdddff;border-radius:14px;padding:12px;
+    }
+    .trip-table td,.trip-table td:first-child {padding:0;border:0;text-align:left;overflow-wrap:anywhere}
+    .trip-table td[data-label]::before {
+        content:attr(data-label);display:block;font-size:11px;font-weight:700;color:#405478;margin-bottom:5px;
+    }
+    .trip-table td:first-child {display:grid;align-content:center;justify-content:start}
+    .trip-table td:first-child label,.select-all {min-height:32px;cursor:pointer}
+    .trip-table td:first-child label {display:flex;align-items:center}
+    .trip-table td:last-child,.trip-table td.empty {grid-column:1/-1}
+    .trip-table td.empty {text-align:center;padding:12px}
+    .trip-table .pill {padding:4px 7px;display:inline-block}
+    .row-actions {width:100%}
+    .row-actions button {justify-content:center;flex:1;min-height:44px}
+    dialog {max-height:calc(100% - 20px);overflow:auto}
+    dialog input {font-size:16px}
+}
+@media(max-width:600px){
+    main {padding-top:6px}
+    .title {margin:0 0 18px;gap:12px;align-items:flex-start}
+    .title-icon {width:48px;height:48px;border-radius:13px}
+    .title-icon svg {width:28px;height:28px}
+    .title h1 {font-size:24px}
+    .title p {font-size:14px}
+    .panel {padding:12px;border-radius:15px}
+    .filters form,.trip-table tbody tr {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .trip-table td:nth-child(5),.trip-table td:nth-child(6) {grid-column:1/-1}
+    .panel-head .label {gap:7px}
+    .panel-head > .actions {width:100%;gap:8px}
+    .panel-head > .actions button {flex:1;min-height:44px;padding:8px;font-size:13px}
+    dialog {padding:16px}
+    dialog button {min-height:44px}
+}
 </style>
 </head>
 <body>
@@ -27,7 +87,7 @@ button:disabled{opacity:.55}.feedback{margin-top:12px}.feedback[data-error="true
 </form>
 </section>
 <section class="panel"><div class="panel-head"><div class="label"><h2 id="tripHeading"></h2><p id="selectionText">Select trips to add RTGS or Diesel amount in bulk.</p></div><div class="actions"><button class="green" data-bulk="rtgs">₹ &nbsp; Add RTGS Amt</button><button class="orange" data-bulk="diesel" data-icon="fuel">Add Diesel Amt</button></div></div>
-<div class="table"><table aria-label="Trip records"><thead><tr><th><input id="all" type="checkbox" aria-label="Select all filtered trips"></th><th>Date</th><th>Invoice No.</th><th>Vehicle No.</th><th>From – To</th><th>Customer Name</th><th class="money">Freight (₹)</th><th class="money">Unloading (₹)</th><th class="money">Toll (₹)</th><th class="money">RTGS (₹)</th><th class="money">Diesel (₹)</th><th class="money">Actions</th></tr></thead><tbody id="tripRows"></tbody></table></div>
+<div class="table trip-table"><table aria-label="Trip records"><thead><tr><th><label class="select-all"><input id="all" type="checkbox" aria-label="Select all filtered trips"><span>Select all filtered trips</span></label></th><th>Date</th><th>Invoice No.</th><th>Vehicle No.</th><th>From – To</th><th>Customer Name</th><th class="money">Freight (₹)</th><th class="money">Unloading (₹)</th><th class="money">Toll (₹)</th><th class="money">RTGS (₹)</th><th class="money">Diesel (₹)</th><th class="money">Actions</th></tr></thead><tbody id="tripRows"></tbody></table></div>
 <div class="pagination"><button type="button" id="previous">‹ Previous</button><span id="pageLabel"></span><button type="button" id="next">Next ›</button></div><p id="feedback" class="feedback" role="status"></p></section>
 </main>
 <dialog id="payment"><form id="paymentForm"><div class="panel-head"><h2 id="paymentTitle"></h2><button type="button" class="close" aria-label="Close">×</button></div><p id="paymentText"></p><label>Amount (₹)<input id="amount" type="number" inputmode="decimal" min="0" max="999999999" step=".01" required></label><div class="table" id="allocation"></div><div class="actions"><button type="button" class="close-cancel">Cancel</button><button class="blue">Save Amount</button></div></form></dialog>
@@ -86,9 +146,9 @@ function render(){
  $('next').disabled=page===totalPages-1;
  $('pageLabel').textContent=(page+1)+' of '+totalPages;
  $('tripRows').innerHTML=visible.slice(page*pageSize,(page+1)*pageSize).map(row=>`<tr>
- <td><input type="checkbox" data-trip="${esc(row.id)}" aria-label="Select ${esc(row.invoice)}" ${selected.has(row.id)?'checked':''}></td>
- <td>${date(row)}</td><td>${esc(row.invoice)}</td><td>${esc(row.vehicle)}</td><td>${esc(route(row))}</td><td>${esc(row.customer)}</td><td class="money">${money(row.freight)}</td>
- ${['unloading','toll','rtgs','diesel'].map(field=>`<td class="money">${row[field]?'<span class="pill">'+money(row[field])+'</span>':'–'}</td>`).join('')}
+ <td><label><input type="checkbox" data-trip="${esc(row.id)}" aria-label="Select ${esc(row.invoice)}" ${selected.has(row.id)?'checked':''}></label></td>
+ <td data-label="Date">${date(row)}</td><td data-label="Invoice No.">${esc(row.invoice)}</td><td data-label="Vehicle No.">${esc(row.vehicle)}</td><td data-label="From – To">${esc(route(row))}</td><td data-label="Customer">${esc(row.customer)}</td><td class="money" data-label="Freight">${money(row.freight)}</td>
+ ${['unloading','toll','rtgs','diesel'].map(field=>`<td class="money" data-label="${names[field]}">${row[field]?'<span class="pill">'+money(row[field])+'</span>':'–'}</td>`).join('')}
  <td><div class="row-actions"><button class="unloading" data-kind="unloading" data-id="${esc(row.id)}">${icon('truck')}Unloading</button><button class="toll" data-kind="toll" data-id="${esc(row.id)}">${icon('road')}Toll</button></div></td></tr>`).join('') || '<tr><td class="empty" colspan="12">No trips match these filters.</td></tr>';
  resize();
 }

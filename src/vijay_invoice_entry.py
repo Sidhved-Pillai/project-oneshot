@@ -1,15 +1,14 @@
 """New Entry invoice upload, cancellable processing, and editable review."""
 from concurrent.futures import ThreadPoolExecutor
+from html import escape
 from pathlib import Path
 from uuid import uuid4
 
-import pandas as pd
 import streamlit as st
 
 from .branch_names import canonical_branch
 from .entry_duplicates import trip_data
 from .number_format import format_inr
-from .report_design import REPORT_TABLE_CSS, pnl_table_html
 from .vehicle_normalization import canonical_vehicle_number
 from .vijay_freight import saved_customers
 from .vijay_invoice_batch import (
@@ -44,6 +43,7 @@ def heading(title, description, badge=''):
 
 @st.dialog('Edit Trip')
 def edit_trip(item, branches):
+    st.html('<span class="vi-edit-dialog" hidden></span>')
     issue = invoice_number_issue(item['cells'].get('Invoice Number')) or item.get('error')
     if issue:
         st.warning(issue)
@@ -101,7 +101,7 @@ def processing(batch, extract, api_key, model, customers, branches):
     heading('Processing Invoices', 'Scanning your invoices and preparing trips for review.',
             '<span class="vi-badge vi-spin"></span>')
     st.progress(done / total, text=f'{done} / {total} Invoices Processed')
-    for col, label, value in zip(st.columns(3), ('Invoices Uploaded', 'Processed', 'Remaining'), (total, done, total - done)):
+    for col, label, value in zip(st.container(key="vi_metrics").columns(3), ('Invoices Uploaded', 'Processed', 'Remaining'), (total, done, total - done)):
         col.metric(label, value)
     if st.button('Cancel Processing', icon=':material/stop_circle:'):
         reset_batch()
@@ -200,7 +200,7 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
         active = [item for item in items if not item.get('excluded')]
         heading('Processing Completed', 'Review trip details and source invoices before saving.',
                 '<span class="vi-badge">✓</span>')
-        for col, label, value in zip(st.columns(3), ('Invoices Processed', 'Trip Records for Review', 'Duplicates Found'),
+        for col, label, value in zip(st.container(key="vi_metrics").columns(3), ('Invoices Processed', 'Trip Records for Review', 'Duplicates Found'),
                                      (len(items), len(active), len(names))):
             col.metric(label, value)
         with st.container(border=True, key='vijay_invoice_preview'):
@@ -234,9 +234,13 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
                     'Freight Charge': format_inr(freight) if freight not in ('', None) else '—',
                     'Document ID': item['file'].get('document_id') or source_document_id(item['file']['data']),
                 }
-                details, action = st.columns([8, 1], vertical_alignment='center')
-                details.html(f'<style>{REPORT_TABLE_CSS}</style>' +
-                             pnl_table_html(pd.DataFrame([info]), 'Trip preview'))
+                row = st.container(key=f'vi_trip_{index}')
+                details, action = row.columns([7, 1.2], vertical_alignment='center')
+                cells_html = ''.join(
+                    f'<div><dt>{escape(label)}</dt><dd>{escape(str(value))}</dd></div>'
+                    for label, value in info.items()
+                )
+                details.html(f'<dl class="vi-trip-details" aria-label="Trip preview">{cells_html}</dl>')
                 if action.button('Edit', icon=':material/edit:', key=f'vijay_invoice_edit_{batch["id"]}_{index}'):
                     edit_trip(item, tuple(branches))
                 action.caption(status)
@@ -246,10 +250,12 @@ def render_invoice_entry(store, owner, rows, branches, extract, api_key, model, 
                                    key=f'vijay_invoice_exclude_{batch["id"]}_{index}') != item.get('excluded', False):
                     item['excluded'] = not item.get('excluded', False)
                     st.rerun()
-        _, replace, save = st.columns([3, 2, 1.6])
-        if replace.button('Remove and Add New File', icon=':material/refresh:'):
+        controls = st.container(key='vi_preview_controls')
+        replace, save = controls.columns([1, 1])
+        if replace.button('Remove and Add New File', icon=':material/refresh:', width='stretch'):
             confirm_replace()
-        if save.button('Save to Records', type='primary', icon=':material/check:', disabled=not active or bool(conflicts)):
+        if save.button('Save to Records', type='primary', icon=':material/check:',
+                       disabled=not active or bool(conflicts), width='stretch'):
             try:
                 records = [make_payload(validated_cells(item['cells']), item['file']) for item in active]
                 save_invoice_batch(store, owner, batch['id'], records)

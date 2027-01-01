@@ -28,6 +28,7 @@ def test_vijay_new_entry_only_offers_invoice_upload(tmp_path, monkeypatch):
 
     assert not app.exception
     assert [tab.label for tab in app.tabs] == ['New Entry', 'Additional Payment', 'Records']
+    assert not any(panel.label == "Match LR" for panel in app.tabs[1].expander)
     new_entry = app.tabs[0]
     invoice, = new_entry.get('file_uploader')
     assert invoice.proto.label == 'Upload Bisleri Invoices'

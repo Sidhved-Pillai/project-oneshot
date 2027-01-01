@@ -86,7 +86,6 @@ from src.report_design import report_styles, report_heading, rtgs_summary, pnl_t
 from src.billtee_payments import billtee_rtgs_rows
 from src.invoice_viewer import invoice_viewer_html
 from src.vijay_lr_matching import attachment_key as lr_attachment_key
-from src.vijay_lr_ui_v2 import render_match_lr
 from src.expense_duplicates import expense_duplicate_signature
 from src.expense_autofill import expense_identity_inputs
 from src.upi_payments import can_send_upi, upi_rtgs_rows
@@ -1929,7 +1928,7 @@ def view_record(row):
         try:
             return lazy_evidence(row, store.get_evidence(request_number))
         except ArchiveError:
-            st.warning("Archived invoice could not be loaded. Try again or use Match LR.")
+            st.warning("Archived invoice could not be loaded. Try again or attach the original invoice in this record.")
             return None
     if document_id := raw.get(VIJAY_DOCUMENT_ID):
         st.caption(f"Document ID · {document_id}")
@@ -2159,6 +2158,8 @@ div[data-testid="stMetric"]{background:linear-gradient(145deg,#f8fbff,#eef6ff);b
 if current_user in {"Sid", "Vijay", "Ajit", "Manish", "Gopal", "Nitish", "Ashok", "Shyam", "Nikhat", "Vinod", "Nikhil"}:
     render_sid_styles()
     render_sid_header(APP_LOGO, current_user)
+    if current_user == 'Vijay':
+        st.html(ROOT / 'src' / 'vijay_workspace.css')
     if current_user in {'Sid', 'Vinod'}:
         st.markdown('''<style>
         [data-testid="stTabs"] [data-testid="stTab"]:nth-child(1):before{content:'home'}
@@ -2637,8 +2638,6 @@ if expense_tab is not None:
     with expense_tab:
         if current_user == "Vijay":
             render_additional_payment(store, current_user, normalization_rows)
-            with st.expander("Match LR"):
-                render_match_lr(store, extract_intake, secret("GEMINI_API_KEY"), secret("GEMINI_MODEL"))
         else:
             render_direct_expenses()
 
