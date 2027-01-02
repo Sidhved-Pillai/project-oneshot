@@ -7,7 +7,7 @@ from collections import defaultdict
 from .access_control_v2 import LIMITED_RECORD_BRANCH
 from .access_control import can_view_record
 from .branch_names import canonical_branch
-from .invoice_numbers import invoice_identifier_tokens
+from . import invoice_numbers
 
 
 class EntryDuplicateReview(ValueError):
@@ -32,9 +32,15 @@ def _identifiers(row, user):
     lr = re.sub(r'[^a-z0-9]', '', str(row.get('lr_number') or data.get('LR No.') or '').casefold())
     keys = {('lr', lr)} if lr else set()
     if user != 'Manish' and str(row.get('created_by') or '').strip() != 'Manish':
-        invoices = invoice_identifier_tokens(row.get('invoice_number') or data.get('Invoice No.'))
+        invoices = invoice_numbers.invoice_identifier_tokens(row.get('invoice_number') or data.get('Invoice No.'))
         keys.update(('invoice', token) for token in invoices)
     return keys
+
+
+def matching_entry_fields(payload, row, user):
+    """Use the same identifier policy as the save-time duplicate check."""
+    fields = {field for field, _ in _identifiers(payload, user) & _identifiers(row, user)}
+    return tuple(label for field, label in (('invoice', 'Invoice No.'), ('lr', 'LR No.')) if field in fields)
 
 
 def matching_entry_groups(payloads, records, user):

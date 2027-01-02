@@ -6,7 +6,7 @@ import streamlit as st
 from sqlalchemy.exc import SQLAlchemyError
 
 from .audit_view import local_time
-from .entry_duplicates import reviewed_entry_versions, trip_data
+from .entry_duplicates import matching_entry_fields, reviewed_entry_versions, trip_data
 from .number_format import format_inr
 
 REVIEW_KEY = '_entry_duplicate_review'
@@ -68,6 +68,7 @@ STYLES = """
 .entry-dup-cells > div { padding: 4px 3px; overflow-wrap: anywhere; }
 .entry-dup-cells strong { font-weight: 650; }
 .entry-dup-cell-label { display: none; }
+.entry-dup-reason { font-size: 13px; color: #354365; margin: 4px 0; overflow-wrap: anywhere; }
 [class*="st-key-entry_dup_row_"] button,
 .st-key-entry_dup_save button { border-radius: 12px; white-space: nowrap; }
 [class*="st-key-entry_dup_row_"] button {
@@ -150,23 +151,34 @@ def _values(row):
     )
 
 
+def _invoice_number(row):
+    return row.get('invoice_number') or trip_data(row).get('Invoice No.') or '—'
+
+
 def _current_summary(payload):
     cells = ''.join(
         f'<div class="entry-dup-current-item"><span class="entry-dup-symbol" aria-hidden="true">{icon}</span>'
         f'<small>{label}</small><strong>{escape(str(value))}</strong></div>'
         for (label, icon), value in zip(FIELDS[:5], _values(payload))
     )
-    st.html(f'<div class="entry-dup-current"><div class="entry-dup-tag">Current Entry (New)</div>{cells}</div>')
+    st.html(f'<div class="entry-dup-current"><div class="entry-dup-tag">Current Entry (New)</div>{cells}</div>'
+            f'<p class="entry-dup-reason">Current invoice no. <strong>{escape(str(_invoice_number(payload)))}</strong></p>')
 
 
-def _saved_summary(row):
+def _saved_summary(row, fields):
     classes = ['date', 'vehicle', 'route', 'lr', 'freight', 'entered', 'created']
     cells = ''.join(
         f'<div class="entry-dup-cell-{kind}"><span class="entry-dup-cell-label">{label}:</span>'
         f'<strong>{escape(str(value))}</strong></div>'
         for kind, (label, _), value in zip(classes, FIELDS, _values(row))
     )
-    st.html(f'<div class="entry-dup-cells">{cells}</div>')
+    reason = ''
+    if fields:
+        reason = f'<p class="entry-dup-reason">Matched on <strong>{" and ".join(fields)}</strong>'
+        if 'Invoice No.' in fields:
+            reason += f' · Saved invoice no. <strong>{escape(str(_invoice_number(row)))}</strong>'
+        reason += '</p>'
+    st.html(f'<div class="entry-dup-cells">{cells}</div>{reason}')
 
 
 def _dismiss_review():
@@ -203,7 +215,7 @@ def review_entry_duplicates(store, user, continue_save):
                 with st.container(key=f'entry_dup_row_{index}_{number}'):
                     details, action = st.columns([7.25, 1.05], vertical_alignment='center')
                     with details:
-                        _saved_summary(row)
+                        _saved_summary(row, matching_entry_fields(payloads[index], row, user))
                     if action.button('Remove', icon=':material/delete:', key=f'entry_dup_remove_{index}_{number}'):
                         try:
                             review['groups'] = store.remove_entry_duplicate(payloads, number, row['updated_at'], user)

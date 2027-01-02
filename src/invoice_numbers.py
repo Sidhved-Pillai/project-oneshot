@@ -25,13 +25,14 @@ def combined_invoice_number(values):
 
 def _identifier_parts(value):
     text = str(value or "")
-    # Slashes inside GK's invoice format are part of ONE identifier, not
-    # separators between invoices. Neither GST nor the financial year is an ID.
+    # OneShot joins distinct invoices with a spaced slash. Slashes inside
+    # an identifier belong to the identifier, including its financial year.
+    # Older GK records also allow spaces around the internal slashes.
     structured = _GK_INVOICE_PATTERN.findall(text)
     text = _GK_INVOICE_PATTERN.sub("", text)
     return {re.sub(r"[^a-z0-9]", "", part.casefold()) for part in structured} | {
         re.sub(r"[^a-z0-9]", "", part.casefold())
-        for part in re.split(r"\s*/\s*|[,;\n]+", text)
+        for part in re.split(r"\s+/\s+|[,;\n]+", text)
         if re.sub(r"[^a-z0-9]", "", part.casefold())
     }
 

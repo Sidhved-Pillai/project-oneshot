@@ -83,3 +83,25 @@ def test_workbook_can_review_existing_duplicates_before_atomic_publish(tmp_path)
                               review_approved=reviewed_entry_versions(matches))
     assert store.load_workbook_draft('Vijay')[1] == publish
     assert len(store.list()) == 2
+
+
+def test_financial_year_fragments_do_not_match_nitish_entry(tmp_path):
+    from src.entry_duplicates import matching_entry_fields, matching_entry_groups
+
+    store = RequestStore(f"sqlite:///{tmp_path / 'year-fragments.db'}")
+    invoice = 'KL/U1/2627/00147/148'
+    first = store.create(payload('Shyam', invoice_number=invoice, dtr_data={'LR No.': '50856'}))
+    store.create(payload('Shyam', invoice_number='SDF/26-27/2187', dtr_data={'LR No.': ''}))
+    candidate = payload('Nitish', invoice_number='26-27', dtr_data={'LR No.': '00000010049234'})
+    rows = store.dashboard_snapshot(include_payments=False)[0]
+    assert matching_entry_groups([candidate], rows, 'Nitish') == {}
+    assert store.create_trip(candidate)
+
+    same_invoice = {**candidate, 'invoice_number': f'INV-NEW / {invoice}',
+                    'dtr_data': {'LR No.': 'different'}}
+    match, = capture_matches(lambda: store.create_trip(same_invoice))[0]
+    assert match['request_number'] == first
+    assert matching_entry_fields(same_invoice, match, 'Nitish') == ('Invoice No.',)
+    assert matching_entry_fields({**same_invoice, 'dtr_data': {'LR No.': '50856'}}, match, 'Nitish') == (
+        'Invoice No.', 'LR No.',
+    )
